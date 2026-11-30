@@ -1,0 +1,988 @@
+\pdfoutput=1
+\documentclass[aps,pra,twocolumn,reprint,superscriptaddress,longbibliography,nofootinbib]{revtex4-2}
+
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{amssymb}
+% \usepackage{gensymb}
+\usepackage{graphicx}
+\usepackage{bbding}
+\usepackage{mathtools}
+\usepackage{centernot} % not parallel, etc.
+\usepackage{amsthm} % theorems
+%\usepackage{morewrites}
+\usepackage{cmap}
+\usepackage{xcolor}
+\usepackage{bigints}
+\usepackage{dsfont} %mathbb 1
+\usepackage{esint} % beatiful integrals
+\usepackage{physics}
+\usepackage{natbib}
+\usepackage{nicefrac} % nice fraction	
+\usepackage{cancel}
+\usepackage{bm}
+\usepackage{upref}
+\usepackage{multirow}
+\usepackage{quantikz}
+
+\usepackage{varioref} 
+\usepackage[]{hyperref} %pagebackref
+\usepackage{url}
+\usepackage[capitalise]{cleveref}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+\usepackage[protrusion=true,tracking=true,expansion,final]{microtype}      % microtypography %kerning=true,
+\usepackage{booktabs} % for professional tables
+
+% Colors for the hyperref package
+\definecolor{citecolor}{HTML}{2980b9}
+%\definecolor{citecolor}{rgb}{.259,.659,1}
+\definecolor{mydarkblue}{rgb}{0,0.08,0.45}
+\definecolor{urlcolor}{rgb}{0,.145,.698}
+\definecolor{linkcolor}{rgb}{.71,0.21,0.01}
+
+% Setup hyperref package
+\hypersetup{ %
+	pdftitle={Resource-Efficient Quantum Implementation of the Stockwell Transform},
+	pdfauthor={Segev Zaken, Nadav Carmel, Evgenii Zheltonozhskii, Natan Tamari, Nir Weinberger},
+	pdfsubject={},
+	pdfkeywords={},
+	pdfborder=0 0 0,
+	pdfpagemode=UseOutlines,
+	bookmarksopen=true,
+	breaklinks=true,  % so long URLs are correctly broken across lines
+	colorlinks=true,
+	urlcolor=urlcolor,
+	linkcolor=linkcolor,
+	citecolor=citecolor,
+	filecolor=mydarkblue,
+	pdfview=FitH
+}
+
+\newcommand{\F}{\mathcal{F}}
+\newcommand{\Psucc}{P_{\rm succ}}
+\newcommand{\Gimpl}{G_{\rm impl}}
+
+\input{numbers}
+
+\raggedbottom
+
+\begin{document}
+
+\title{Resource-Efficient Quantum Implementation of the Stockwell Transform}
+
+\author{Segev Zaken}
+\affiliation{Helen Diller Quantum Center, Technion -- Israel Institute of Technology, Haifa 3200003, Israel}
+\affiliation{Department of Physics, Technion -- Israel Institute of Technology, Haifa 3200003, Israel}
+\author{Nadav Carmel}
+\affiliation{Helen Diller Quantum Center, Technion -- Israel Institute of Technology, Haifa 3200003, Israel}
+\affiliation{Department of Physics, Technion -- Israel Institute of Technology, Haifa 3200003, Israel}
+\author{Evgenii Zheltonozhskii}
+\affiliation{Helen Diller Quantum Center, Technion -- Israel Institute of Technology, Haifa 3200003, Israel}
+\affiliation{Department of Physics, Technion -- Israel Institute of Technology, Haifa 3200003, Israel}
+\author{Natan Tamari}
+\author{Nir Weinberger}
+\affiliation{Faculty of Electrical and Computer Engineering, Technion -- Israel Institute of Technology, Haifa 3200003, Israel}
+
+\date{\today}
+
+\begin{abstract}
+The Stockwell transform combines frequency-dependent resolution with phase referenced to a fixed time origin, and it is used to analyze nonstationary signals such as seismic records, atmospheric gravity waves, power-grid disturbances, and EEG traces. 
+The Stockwell transform uses a frequency-dependent Gaussian window, so it is nonunitary and not a fixed convolution, which makes a direct quantum implementation difficult. In this work, we present a quantum circuit that block-encodes the full Stockwell time-frequency plane of an amplitude-encoded signal using a single post-selected ancilla. The circuit coherently shifts the spectrum and generates the frequency-dependent window through reversible arithmetic, followed by multi-controlled rotations whose angles sum to the window angle, either exactly or through a fixed-degree polynomial approximation. At fixed arithmetic precision, it uses logarithmically many qubits and polylogarithmically many gates with respect to signal length. With exact angles, its error decays exponentially with arithmetic precision; the polynomial variant, which uses fewer rotations at low degree, adds an interpolation error that decays exponentially with degree. The Gaussian window is truncated at a finite cutoff; increasing the cutoff removes the residual Gaussian tail, allowing arbitrary output accuracy. The success probability is a spectral average of a universal, signal-independent function and approaches a constant for broadband signals. For a signal supplied as an explicit array of samples, efficient classical sampling rules out an exponential advantage. For quantum-native input, the circuit runs in polylogarithmic time in the signal length, provided the post-selection probability and the allowed output error are each bounded below by an inverse polylogarithm of the signal length.
+\end{abstract}
+
+\maketitle
+
+% =====================================================================
+\section{Introduction}
+\label{sec:intro}
+ Nonstationary signals, whose frequency content changes in time, are analyzed with standard time-frequency representations, such as the short-time Fourier transform, which uses a fixed-width window, and wavelet transforms, which trade frequency resolution for time resolution at high frequencies.
+The Stockwell transform, or S-transform~\cite{stockwell1996}, combines the two~\cite{pinnegar2003,zhong2024}. Each frequency is analyzed with a Gaussian window whose width is inversely proportional to that frequency. Unlike in wavelet transforms, the phase of every S-transform coefficient is measured relative to a fixed time origin rather than to the center of its window. Phases at different times and frequencies can therefore be compared directly, and summing the transform over time recovers the Fourier spectrum, allowing reconstruction of the original signal via an inverse Fourier transform. The S-transform has been used in the analysis of seismic data~\cite{pinnegar2003,askari2008}, 
+atmospheric gravity waves and satellite measurements~\cite{stockwell2001,hindley2016}, power-quality disturbances~\cite{dash2003}, functional MRI~\cite{goodyear2004}, and EEG~\cite{zhong2024} data. For a signal of $N$ samples, the discrete S-transform outputs a redundant $N\times N$ array, and computing it costs $\order{N^2\log(N)}$ operations (one fast Fourier transform per frequency). Nonredundant variations are much cheaper: the discrete orthonormal S-transform~\cite{stockwell2007} can be computed in $\order{N\log(N)}$ operations~\cite{wang2009}, as can a fast invertible transform that samples the continuous S-transform spectrum nonredundantly~\cite{brown2010stransform}.
+
+Several frequency representation transforms already have efficient quantum analogs. They include the quantum Fourier transform (QFT), which acts on an $\ell$-qubit register with $\order{\ell^2}$ gates~\cite{coppersmith2002qft,nielsen2010}; orthogonal wavelet transforms~\cite{hoyer1997,fijany1998,klappenecker1999,bagherimehrab2023};  and a quantum non-decimated wavelet construction that retains a shift register and coherently applies a unitary wavelet transform conditioned on that shift~\cite{vidakovic2025}. Quantum algorithms for nonunitary operations have also been proposed: Fourier-domain filtering with a single fixed diagonal filter, implemented by writing the filter onto an ancilla and post-selection~\cite{nair2025,papageorgiou2025}, and a windowed Fourier transform for one window position chosen in advance, with the windowed state prepared from its classical description~\cite{yin2021}.
+
+The S-transform fits neither of the above families. Its Gaussian windows are not unitary and must therefore be block-encoded~\cite{gilyen2019}, similarly to Fourier-domain filtering and the windowed Fourier transform. Unlike these transformations, the S-transform uses a window whose width changes with the frequency index. 
+Thus, a quantum S-transform must apply a whole family of windows in superposition, each selected by the state of a frequency register.
+Since the windows are applied through post-selection on an ancilla, only the part of the signal that they pass is retained. The success probability therefore depends on the overlap between the signal's spectral weight and the windows. 
+
+In this work, we construct a quantum circuit for the Stockwell transform (QST) and analyze its accuracy and cost. 
+First, we present a circuit that, using a single ancilla for post-selection, prepares a quantum state encoding the signal's complete time-frequency representation, i.e., all $N^2$ S-transform coefficients. The circuit coherently shifts the spectrum and imprints the frequency-dependent window via reversible arithmetic, followed by a controlled rotation~\cite{draper2000,vedral1996}. 
+For the output error $\epsilon$ with $1/\epsilon$ growing at most polylogarithmically in $N$, our circuit uses $\order{\log(N)}$ qubits for every input, and $\mathrm{polylog}(N)$ gates whenever the post-selection probability is at least inverse-polylogarithmic in $N$. 
+
+Second, we prove that the output state error decays exponentially with the arithmetic precision, so improving the output accuracy requires only a logarithmic increase in the number of qubits. 
+At the same time, the gate count and circuit depth grow linearly in $1/\epsilon$ at fixed post-selection success probability $\Psucc$, up to logarithmic factors. 
+
+Third, we show that the post-selection success probability is the spectral average of a universal, signal-independent function. The success probability is bounded from below by $1/N$. It approaches a constant for broadband signals and falls approximately as $1/N$ for fixed low-frequency tones with a negligible Gaussian tail. 
+
+Finally, we show that a classical computer given the signal can sample the same time-frequency distribution exactly in $\order{N\log(N)}$ time per sample. For the input given as an array of $N$ samples, this rules out an exponential speedup for sampling. However, if the signal is generated by an efficient quantum process, we obtain the full time-frequency representation in time polylogarithmic in $N$.
+
+We emphasize that the last result limits what the circuit can offer. We compare costs for a signal in the form of an array of $N$ samples loaded by a generic state-preparation circuit. In this model, the classical sampler costs $\order{N\log(N)}$ per sample, including preprocessing, while loading a generic array already costs $\Omega(N)$ gates~\cite{shende2006,plesch2011}. 
+Our circuit is useful as a subroutine when its input is produced by another quantum process~\cite{aaronson2015,huang2022}, the $\Psucc$ is not too small, and the output is consumed coherently or through a few observables. 
+
+We numerically verified the analytical results for the polynomial variant at the baseline window cutoff $T=1$, which truncates the Gaussian window at a frequency offset $\abs{\tilde{m}}=T\abs{\tilde{n}}$, about six standard deviations from its center (\cref{sec:circuit}),  using a gate-level simulator written for this purpose and an independent Qiskit implementation~\cite{qiskit2024}. We checked the arithmetic exhaustively on small registers and performed state-vector simulations of the full circuit, reproducing \cref{eq:amp}. 
+Our numerical results matched the bounds given in \cref{sec:error,sec:psucc,sec:resources} for all test cases, as shown in \cref{fig:error,fig:planes,fig:accept,fig:resources}. The details of these experiments are given in \cref{app:checks}, and the code is available at \url{https://github.com/Segev-Zaken/quantum-stockwell-transform}.
+
+The rest of the paper is organized as follows:
+\cref{sec:transform} defines the transform and its block encoding, \cref{sec:circuit} constructs the window block from elementary gates, \cref{sec:error} bounds the approximation error, \cref{sec:psucc} analyzes the success probability, \cref{sec:resources} counts resources, and \cref{sec:classical} compares the circuit with classical algorithms.  
+
+% =====================================================================
+\section{The discrete S-transform and its block encoding}
+\label{sec:transform}
+
+Consider a signal $h$ of length $N=2^\ell$, normalized so that $\sum_j \abs{h[j]}^2=1$ and encoded in the amplitudes of an $\ell$-qubit register $B$, $\ket{\psi}=\sum_j h[j]\ket{j}$. Throughout the paper, $\tilde{x}$ denotes the representative of $x$ modulo $N$ in $(-N/2,N/2]$ and $\omega=e^{2\pi\mathrm{i}/N}$. The QFT operator $\F$ maps the basis state $\ket{x}$ to
+\begin{align}
+\F\ket{x}=\frac{1}{\sqrt{N}}\sum_{y=0}^{N-1}\omega^{xy}\ket{y}, \label{eq:QFT}
+\end{align}
+and we define the spectrum of the signal as its unitary discrete Fourier transform,
+\begin{align}
+    H[m]=\frac{1}{\sqrt{N}}\sum_jh[j]\,\omega^{-mj}, \label{eq:H}
+\end{align}
+which satisfies $\sum_m\abs{H[m]}^2=1$. The circuit produces it by applying $\F^\dagger$ to register $B$, since $\F^\dagger\ket{\psi}=\sum_m H[m]\ket{m}$.
+The discrete S-transform~\cite{stockwell1996} at time index $j$ and frequency index $n$ is given by
+\begin{align}
+S[j,n]=\frac{1}{\sqrt{N}}\sum_{m=0}^{N-1}H[m+n]G(m,n)\,\omega^{mj},\label{eq:S}
+\end{align}
+where indices are taken modulo $N$ (equivalently, $m$ may run over the centered range $\tilde{m}\in(-N/2,N/2]$, since every factor is $N$-periodic in $m$), and the window is
+\begin{align}
+G(m,n)=\begin{cases}
+    \exp(-\frac{2\pi^2\tilde{m}^2}{\tilde{n}^2}) & n\not\equiv0\\
+    \delta_{m,0} & n \equiv0
+\end{cases} \label{eq:G}
+\end{align}
+The frequency slice $S[:, n]$ is thus the unitary inverse discrete Fourier transform of the spectrum shifted by $n$, multiplied by a Gaussian in the frequency offset $m$ from the center frequency $n$, with standard deviation $\abs{\tilde{n}}/(2\pi)$. The window therefore widens in frequency, and correspondingly narrows in time, as $\abs{\tilde{n}}$ grows. It depends on $m$ and $n$ only through $\abs{\tilde{m}}$ and $\abs{\tilde{n}}$.
+Since $\sum_{j=0}^{N-1}\omega^{mj}=N\delta_{m,0}$ and $G(0,n)=1$,  summing a frequency slice recovers the spectrum with the normalization
+\begin{align}
+H[n]=\frac{1}{\sqrt{N}}\sum_{j=0}^{N-1}S[j,n].\label{eq:reconstruction}
+\end{align}
+Applying $\F$ to $H$ then reconstructs $h$. 
+
+Our proposed QST circuit encodes the classical array defined in \cref{eq:S} into the output state amplitudes, preparing a state proportional to $\sum_{n,j}S[j,n]\ket{n}\ket{j}$.
+
+\begin{figure*}[t]
+\centering
+\begin{tabular}{ll}
+(a) & (b)\\[2pt]
+\begin{quantikz}[column sep=0.32cm, row sep={0.75cm,between origins}]
+\lstick{\makebox[4.5em][l]{$A:\ \ket{0}^{\otimes\ell}$}} & \gate{\mathrm{H}^{\otimes\ell}} & \ctrl{1} & \gate[3]{\mathcal{W}} & & \rstick{$n$}\\
+\lstick{\makebox[4.5em][l]{$B:\ \ket{\psi}$}} & \gate{\F^\dagger} & \gate{-n} & & \gate{\F} & \rstick{$j$}\\
+\lstick{\makebox[4.5em][l]{$C:\ \ket{0}$}} & & & & \meter{} & \rstick{$0$}
+\end{quantikz}
+&
+\begin{quantikz}[column sep=0.22cm, row sep={0.52cm,between origins}]
+\lstick{$A$} & \gate[5]{\mathcal{C}} & & & \gate[5]{\mathcal{C}^\dagger} & \\
+\lstick{$B$} & & & & & \\
+\lstick{other work} & \qwbundle{} & & & & \\
+\lstick{$Q$} & \qwbundle{} & & \ctrl{2} & & \\
+\lstick{$f_s$} & & \ctrl{1} & \octrl{1} & & \\
+\lstick{$C$} & & \gate{R_y(\pi)} & \gate{R_y(\Theta(q/2^p))} & &
+\end{quantikz}
+\end{tabular}
+\caption{Quantum S-transform circuit. \textbf{(a)}~The inverse QFT produces the spectrum, the subtraction shifts it by the center frequency $n$, and $\mathcal{W}$ applies the window. The final QFT returns to time $j$. Post-selecting $C=0$ prepares the normalized S-transform, up to window error. \textbf{(b)}~The compute stage $\mathcal{C}$ stores the truncated ratio $t_q=q/2^p$ and rejection flag $f_s$. The ancilla receives $R_y(\pi)$ when $f_s=1$ and $R_y(\Theta(t_q))$ when $f_s=0$. The filled and open controls on $f_s$ select 1 and 0, respectively. The connection from the quotient bus $Q$ denotes angle selection by its entire value $q$, not an all-ones predicate. The selected rotation is compiled into the controlled rotations of \cref{eq:boolean}. Uncomputation clears all work registers. The circuit uses $7\ell+p+6$ qubits.}
+\label{fig:circuit}
+\end{figure*}
+
+The circuit, visualized in \cref{fig:circuit}, acts on a frequency register $A$ ($\ell$ qubits), the signal register $B$, one ancilla $C$, and arithmetic work registers that start and end in $\ket{0}$; the output is encoded in registers $A$ and $B$. The circuit is given by 
+\begin{align}
+U=(\mathbb{I}_A\otimes\F_B)\,\mathcal{W}\,V_-\,(\mathrm{H}^{\otimes\ell}_A\otimes\F^\dagger_B),\label{eq:U}
+\end{align}
+where $\mathrm{H}$ is the Hadamard gate, $V_-\ket{n}\ket{k}=\ket{n}\ket{k-n\bmod N}$ is a modular subtraction acting on the spectral index $k$, implemented as a Draper adder~\cite{draper2000,ruiz2017} run in reverse, and $\mathcal{W}$ is a window block explained below. After the subtraction, register $B$ holds the frequency offset $m=k-n$, which is the summation index of \cref{eq:S}. \cref{fig:circuit}(a) visualizes the four stages corresponding to each of the four factors in \cref{eq:U}. On computational basis states, with the work registers suppressed, the window block acts as
+\begin{align}
+\mathcal{W}\ket{n}\ket{m}\ket{0}_C=\ket{n}\ket{m}\qty(\Gamma\ket{0}_C+\Gamma'\ket{1}_C),\label{eq:W}
+\end{align}
+for real functions $\Gamma=\Gamma(m,n)$ and $\Gamma'$ satisfying $\Gamma^2+\Gamma'^2=1$. Conditioning on measuring $C=0$ retains the amplitude $\Gamma$ and discards the $\Gamma'\ket{1}_C$ branch. \cref{sec:circuit} constructs $\mathcal{W}$ with $\Gamma\approx G$.
+
+If $\Gamma=G$, the circuit block-encodes the S-transform. The amplitude of $\ket{n}_A\ket{j}_B\ket{0}_C$ in the output is
+\begin{align}
+\bra{n}_A\bra{j}_B\bra{0}_C\,U\,\ket{0}_A\ket{\psi}_B\ket{0}_C=\frac{S[j,n]}{\sqrt{N}},\label{eq:amp}
+\end{align}
+so that the post-selected state of $AB$ is proportional to $\sum_{n,j}S[j,n]\ket{n}\ket{j}$. Summing the squared amplitudes and using Parseval's identity in $j$, the probability of finding $C$ in $\ket{0}$ is
+\begin{align}
+\Psucc=\frac{1}{N}\sum_{n,j}\abs{S[j,n]}^2=\frac{1}{N}\sum_{n,m}\abs{H[m+n]}^2G(m,n)^2.\label{eq:Psucc}
+\end{align}
+We prove both identities in \cref{app:block}.  The transform 
+can also be restricted to a frequency band of interest, which can be useful when the signal lies in a specific frequency range or when we want to emphasize specific frequencies. To achieve this, we replace $\mathrm{H}^{\otimes\ell}$ with a unitary that prepares some other normalized state of register $A$; row $n$ of the output is weighted by the amplitude of $\ket{n}$ in that state (which is $N^{-1/2}$ in the Hadamard case).
+Since the success probability depends on the overlap with the chosen windows, frequency selection can also increase it. This trades coverage of the full frequency plane for a higher success probability.
+
+% =====================================================================
+\section{Gate-level implementation}
+\label{sec:circuit}
+
+In this section, we construct the window block $\mathcal{W}$, defined in \cref{eq:W}, using elementary operations: reversible arithmetic and controlled rotations. 
+Specifically, we use reversible arithmetic to compute a single ratio $t$ of the two window indices (defined below), which determines $G(m,n)$ for $n\neq0$. We then use $t$ to map $\ket{0}_C\mapsto\Gamma\ket{0}_C+\Gamma'\ket{1}_C$ and finally uncompute the arithmetic.
+
+For a target amplitude $0\leqslant\Gamma\leqslant1$, the map can be realized as a rotation $R_y(\theta)$ of the ancilla with $\cos(\theta/2)=\Gamma$, i.e., $\theta=2\arccos(\Gamma)$. 
+If $n\ne0$, the window depends on $m$ and $n$ only through the ratio $\abs{\tilde{m}}/\abs{\tilde{n}}$. 
+
+Defining $\nu_n=\max(\abs{\tilde{n}},1)$, we let $t=\abs{\tilde{m}}/\nu_n$ for all $n$, which avoids division by zero.
+The window circuit first computes, by reversible division, the integer quotient $q=\lfloor2^pt\rfloor$, which encodes $t$ to $p$ fractional binary digits as $t_q=q/2^p$,  and then rotates the ancilla by the angle $\theta=\Theta(t_q)$,  where the angle function $\Theta$ is either the exact window angle or a degree-$d$ polynomial approximation of it built from Chebyshev interpolation. 
+
+The ratio $t$ is evaluated for all values of $n$ in superposition, including $n=0$. For $n\neq 0$ the target window of \cref{eq:G} is then $G(m,n)=g(t)$, where $g(t)=e^{-2\pi^2t^2}$. For $n=0$, the circuit instead uses the rejection flag introduced below to obtain $G(m,0)=\delta_{m,0}$.
+
+We introduce a cutoff $T=2^r$, with integer $r\geqslant0$, beyond which the window, already below $e^{-2\pi^2T^2}$, is set to zero, and retain $b=p+r$ quotient bits below that cutoff.
+The compute stage writes $\abs{\tilde{m}}$, $\nu_n$, the fixed-point quotient $q$ and a rejection flag $f_s=[t\geqslant T\ \text{or}\ (n=0,\,m\ne0)]$ into work registers by reversible arithmetic~\cite{vedral1996,haner2018}, as described step by step in \cref{app:window}. We use reversible binary long division to compute the quotient, producing one bit of $q$ per step via trial subtraction and restoring the remainder whenever the subtraction overshoots.
+
+For $t<T$ the $p$ fractional and $r$ integer bits $q_0,\dots,q_{b-1}$ encode $t$ to $p$ fractional binary digits,
+\begin{align}
+t_q=\frac{q}{2^p}=\sum_{i=0}^{b-1}2^{i-p}q_i.\label{eq:tq}
+\end{align}
+We rotate the ancilla $C$ by applying $R_y(\Theta(t_q))$. The exact rotation angle is
+\begin{align}
+F(t)=2\arccos(g(t)),\qquad\varphi(t)=\frac{F(t)}{t},\label{eq:phi}
+\end{align}
+since $\cos(F(t)/2)=g(t)$; because $g(0)=1$, it vanishes at the origin, and $\varphi(0)=4\pi$. We consider two angle functions $\Theta$. The exact choice is $\Theta=F$. The polynomial choice is $\Theta=P_d$, where $P_d(t)=t\,\varphi_{d-1}(t)$ is a polynomial of degree $d$ and $\varphi_{d-1}$ is the polynomial of degree $d-1$ that interpolates $\varphi$ at the $d$ Chebyshev points of the first kind on $[0,T]$. Factoring out $t$ preserves the zero of the angle exactly, even when interpolation is inexact. In both cases $\Theta(0)=0$, so the accepted amplitude at zero offset is $\Gimpl(0,n)=\cos(0)=1$ for every $n$. Each spectral component $k$ retains its $n=k$ contribution. Following \cref{eq:Psucc} with $G$ replaced by $\Gimpl$, the implemented success probability therefore obeys 
+\begin{align}
+P_{\rm impl}&=\frac{1}{N}\sum_k\abs{H[k]}^2\sum_n\Gimpl(k-n,n)^2\notag\\
+&\geqslant\frac{1}{N}\sum_k\abs{H[k]}^2=\frac{1}{N}.
+\label{eq:implemented-floor}
+\end{align}
+Since every bit satisfies $q_i^2=q_i$, any function of the bits $q_0,\dots,q_{b-1}$ has a unique multilinear form~\cite{odonnell2014}. For the angle,
+\begin{align}
+\Theta(t_q)=\sum_{\mathcal{S}}\alpha_{\mathcal{S}}\prod_{i\in\mathcal{S}}q_i,\label{eq:boolean}
+\end{align}
+where $\mathcal{S}$ runs over nonempty subsets of the bit labels $\{0,\dots,b-1\}$; there is no constant term because $\Theta(0)=0$. For the polynomial choice, substituting \cref{eq:tq} into $P_d$ gives subsets with at most $d$ elements and real coefficients that depend only on $P_d$ and $p$ [\cref{eq:alphaS} in \cref{app:rotation}]. For the exact choice, all nonempty subsets occur, with
+\begin{align}
+\alpha_{\mathcal{S}}=\sum_{\mathcal{U}\subseteq\mathcal{S}}(-1)^{\abs{\mathcal{S}}-\abs{\mathcal{U}}}F(t_{\mathcal{U}}),\qquad t_{\mathcal{U}}=\sum_{i\in\mathcal{U}}2^{i-p}.\label{eq:alphaF}
+\end{align}
+When $d\geqslant b$, the polynomial choice also uses all $2^b-1$ subsets, so the exact choice has the same gate count and no interpolation error. The polynomial choice reduces the number of rotations only when $d<b$, where it uses $\sum_{j\leqslant d}\binom{b}{j}<2^b-1$ subsets. Each term becomes one rotation $R_y(\alpha_{\mathcal{S}})$ on register $C$, controlled by the bits in $\mathcal{S}$ and the rejection flag. Since all rotations are about the common $y$ axis, their angles add, and the sequence rotates $C$ by $\Theta(t_q)$. For $f_s=1$, a single $R_y(\pi)$, controlled by the rejection flag, sets the $\ket{0}_C$ amplitude to zero. Finally, the inverse of the compute stage returns every work register to $\ket{0}$ on both branches of $C$. The window block therefore realizes \cref{eq:W} with
+\begin{align}
+\Gamma=\Gimpl(m,n)=\begin{cases}\cos(\Theta(t_q)/2), & f_s=0,\\ 0, & f_s=1\end{cases},\label{eq:Gimpl}
+\end{align}
+where $t=\abs{\tilde{m}}/\nu_n$ and $t_q=\lfloor2^pt\rfloor/2^p$.
+
+The rejection flag also handles the zero-frequency row. For $n=0$ we have $\nu_0=1$ and $t=\abs{\tilde{m}}$. At $m=0$ the angle is $\Theta(0)=0$, and at $m\ne0$ the rejection flag is set, independently of $T$. Hence $\Gimpl(m,0)=\delta_{m,0}=G(m,0)$ exactly, for every $p$ and $d$. 
+
+% =====================================================================
+\section{Approximation error}
+\label{sec:error}
+The implemented window $\Gimpl$ differs from the ideal window $G$ through three approximations: the quotient truncates $t$ to $t_q$, the window is cut off at $t=T$, and, for the polynomial choice, $\varphi_{d-1}$ approximates $\varphi$ on $[0,T]$. Let
+\begin{align}
+\eta_d(T)=\sup_{t\in[0,T]}\abs{\varphi(t)-\varphi_{d-1}(t)}.\label{eq:etad}
+\end{align}
+For all $m$ and $n$, the window error satisfies
+\begin{align}
+\abs{\Gimpl(m,n)-G(m,n)} \leqslant\varepsilon_G, \nonumber \\
+\varepsilon_G=c_g2^{-p}+\frac{T}{2}\eta_d(T)+e^{-2\pi^2T^2},\label{eq:epsG}
+\end{align}
+where $c_g=2\pi e^{-1/2}$.
+The three terms bound the truncation, interpolation, and discarded-tail errors, respectively, as proved in \cref{app:error}. The interpolation term is absent for exact angles, $\Theta=F$, for which $\varepsilon_G=c_g2^{-p}+e^{-2\pi^2T^2}$. The bound is independent of $N$.
+
+The truncation constant $c_g$ is the maximum slope of $g$, attained at $t=1/(2\pi)$. The numerical comparisons below concern the polynomial choice and use \cref{eq:epsG} with $\eta_d(T)$ estimated on a finite grid. These grid-based values are numerical estimates rather than certified bounds; guarantees use \cref{eq:etarate} and the $T=1$ certificate of \cref{app:cheb}. 
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_window_error.pdf}
+\caption{Approximation errors at $T=1$. \textbf{(a)}~Sampled interpolation error $\eta_d(1)$ versus degree $d$, with an estimate of the Bernstein expression in \cref{eq:bernstein}, using a sampled ellipse maximum $M_\rho$ (dashed). The dotted guide shows the predicted rate $d^{-3/2}\rho_*^{-d}$, scaled at $d=12$. \textbf{(b)}~Maximum window error bound with polynomial angles versus fractional precision $p$ at $N=128$, for the degrees shown. Dashed curves evaluate \cref{eq:epsG} using sampled $\eta_d(1)$. Increasing $p$ reduces truncation error until interpolation limits the accuracy. \textbf{(c)}~Global-phase-aligned state distance $d_{\rm ph}$ for the two-tone burst at $N=64$ and $d=16$, with the weighted (solid) and worst-case (dashed) bounds of \cref{eq:stateerr}.}
+\label{fig:error}
+\end{figure*}
+
+For the polynomial choice at every fixed $T$, the interpolation error decreases exponentially with degree. \cref{app:cheb} gives an explicit bound,
+\begin{align}
+\eta_d(T)\leqslant2c_\varphi\sqrt{T}\,e^{-(d-1)/(5\sqrt{T})},\label{eq:etarate}
+\end{align}
+where $c_\varphi=64\pi e^{\pi^2/512}$ is a universal constant. Substituting \cref{eq:etarate} into \cref{eq:epsG} gives an explicit bound in $p,d,T$: it tends to zero as $p,T\to\infty$ and $d/(\sqrt{T}\log(2T))\to\infty$.
+\cref{fig:error}(a) compares numerical estimates of $\eta_d(1)$ with a sampled numerical estimate of the Bernstein expression for $T=1$. In \cref{fig:error}(b), the window-error curves use \cref{eq:epsG} with those numerical estimates of $\eta_d(1)$. The resource analysis in \cref{sec:resources} instead uses the explicit analytic bound of \cref{eq:etarate}, which applies to every $T\geqslant1$.
+
+The error of the output state follows from \cref{eq:epsG}: Let $\ket{\chi}$ and $\ket{\chi_{\rm impl}}$ be the unnormalized $C=0$ components of the output produced with $G$ and with $\Gimpl$, so that $\norm{\chi}^2=\Psucc$, and let $E(k)=\sum_n(\Gimpl-G)(k-n,n)^2$
+be the squared window error seen by the spectral component $k$. The post-selected states $\Phi=\chi/\norm{\chi}$ and $\Phi_{\rm impl}=\chi_{\rm impl}/\norm{\chi_{\rm impl}}$ then satisfy
+\begin{align}
+\norm{\Phi_{\rm impl}-\Phi}\leqslant2\qty(\frac{\sum_k\abs{H[k]}^2E(k)}{\sum_k\abs{H[k]}^2W(k)})^{1/2}\leqslant\frac{2\varepsilon_G}{\sqrt{\Psucc}},\label{eq:stateerr}
+\end{align}
+where $W(k)=\sum_nG(k-n,n)^2$ is the acceptance function studied in \cref{sec:psucc}. Thus, $\varepsilon_G\leqslant\epsilon\sqrt{\Psucc}/2$ is sufficient to guarantee an output-state error of at most $\epsilon$. 
+For numerical comparisons, we remove the global phase and report
+\begin{align}
+d_{\rm ph}(\Phi_{\rm impl},\Phi)
+&=\min_{\theta\in\mathbb{R}}\norm{e^{\mathrm{i}\theta}\Phi_{\rm impl}-\Phi}\notag\\
+&\leqslant\norm{\Phi_{\rm impl}-\Phi}.
+\label{eq:phase-distance}
+\end{align}
+Both bounds in \cref{eq:stateerr} therefore also bound $d_{\rm ph}$. The symbol $\epsilon$ denotes the target tolerance. \cref{fig:error}(c) compares both bounds with $d_{\rm ph}$, and \cref{fig:planes} shows the resulting output for three test signals. 
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_planes.pdf}
+\caption{Normalized time-frequency planes at $N=64$, $p=8$, $d=12$, and $T=1$, with polynomial angles. The top row shows a burst switching from $k=3$ to $k=13$ at mid-time, the middle row a linear chirp from $k=2$ to $k=20$, and the bottom row a random white signal. The first two columns show the exact amplitudes $\abs{\Phi_{n,j}}$ and circuit amplitudes $\abs{\Phi_{\rm impl,n,j}}$, on a common color scale within each row. The third column shows the absolute difference after global-phase alignment defined by \cref{eq:phase-distance}; $\Phi_{\rm impl}^{\rm al}$ denotes the aligned state.  All three distances lie below the weighted bound in \cref{eq:stateerr}.}
+\label{fig:planes}
+\end{figure*}
+
+Practically, the weighted form of \cref{eq:stateerr} is more useful, since it weights the window error only at frequencies that carry signal, whereas in the worst case we assume the largest error everywhere, as visualized in \cref{fig:error}(c). Yet, the worst-case form, combined with the lower bound $\Psucc\geqslant1/N$ of \cref{sec:psucc},  guarantees arbitrary output error $\epsilon$ with $p=\tfrac{1}{2}\ell+\log_2(1/\epsilon)+\order{1}$ fractional bits and $T=\order{\sqrt{\ell+\log(1/\epsilon)}}$. Exact angles need no degree; for the polynomial choice, the sufficient degree from \cref{eq:etarate} is $d=\order{(\ell+\log(1/\epsilon))^{5/4}}$.
+
+% =====================================================================
+\section{Success probability}\label{sec:psucc}
+We begin with analysis of the exact window. Using $k=m+n$, define the acceptance function
+\begin{align}
+W(k)&=\sum_{n=0}^{N-1}G(k-n,n)^2.
+\end{align}
+It depends only on the window and satisfies $W(-k)=W(k)$.
+Substituting into \cref{eq:Psucc} gives
+\begin{align}
+\Psucc&=\frac{1}{N}\sum_{k=0}^{N-1}\abs{H[k]}^2\,W(k). \label{eq:accept}
+\end{align}
+Thus, $W(k)/N$ is the success probability of a pure tone at frequency $k$, and the success probability of any signal is its spectral average. In particular, it lies between the smallest and largest values of $W(k)/N$ on the occupied frequencies of the signal.
+
+\cref{app:psucc} proves the following properties. Every input satisfies
+\begin{align}
+\frac{1}{N}\leqslant\Psucc\leqslant\frac{1}{4\sqrt{\pi}}+\frac{2}{N}.\label{eq:bounds}
+\end{align}
+The lower bound follows from the term $n=k$, for which the window equals one.
+
+The large-$N$ behavior is described by the continuum approximation $W_{\rm c}$, obtained by integrating over center frequencies. For $0\leqslant k\leqslant N/2$, define
+\begin{align}
+W_{\rm c}(k)=\int_0^{N/2}\!\Bigl[
+&e^{-4\pi^2(k/n-1)^2}\notag\\
+&+e^{-4\pi^2((N-k)/n-1)^2}\Bigr]\,\dd{n}.\label{eq:wlimit}
+\end{align}
+For every discrete frequency,
+\begin{align}
+\frac{\abs{W\qty(k)-W_{\rm c}\qty(\abs{\tilde{k}})}}{N}
+\leqslant\frac{6}{N}+e^{-4\pi^2}.\label{eq:wbound}
+\end{align}
+The ratio $W_{\rm c}(k)/N$ increases strictly for $0<k<N/2$ and reaches its maximum at the Nyquist frequency. The resulting numerical bound is $\Psucc\leqslant0.1201+6/N$.
+
+At low frequencies, $W$ grows approximately linearly. Its slope is
+\begin{align}
+C_0=\int_{-1/2}^{\infty}\frac{e^{-4\pi^2u^2}}{(1+u)^2}\,\mathrm{d}u\simeq\Czero,
+\end{align}
+and for $1\leqslant\abs{\tilde{k}}\leqslant N/8$ the error satisfies
+\begin{align}
+-1\leqslant W(k)-C_0\abs{\tilde{k}}
+\leqslant1+4\abs{\tilde{k}}e^{-\pi^2}+2Ne^{-9\pi^2/4}.\label{eq:lowfreq}
+\end{align}
+For a white signal, drawn uniformly from the unit sphere in $\mathbb{C}^N$, the mean and standard deviation satisfy, for $N\gg1$:\\
+\begin{align}
+\mathbb{E}(\Psucc)&=\frac{1}{8\sqrt{\pi}}+\order{N^{-2}}-\tau_N,\nonumber\\
+\mathrm{Var}(\Psucc)&=\frac{\mathrm{Var}_k(W)}{N^2(N+1)},\nonumber\\
+\sqrt{N\,\mathrm{Var}(\Psucc)}&\simeq0.0385.\label{eq:white}
+\end{align}
+Here $\mathrm{Var}_k(W)$ is the variance of $W(k)$ over uniformly weighted frequency indices, and $\tau_N$ is the Gaussian weight removed when the infinite frequency-offset sum is restricted to the centered residues. It satisfies
+\begin{align}
+0\leqslant\tau_N\leqslant2e^{-4\pi^2}\qty(\frac{1}{N}+\frac{1}{16\pi^2}).\label{eq:white-tail}
+\end{align}
+ Thus white signals concentrate near $1/(8\sqrt{\pi})$, up to the displayed tail correction, with fluctuations of order $N^{-1/2}$. The exact finite-$N$ decomposition is given in \cref{app:psucc}.
+
+The same bounds quantify the effect of spectral support. If all occupied frequencies satisfy $\abs{\tilde{k}}\geqslant k_{\min}$, monotonicity of $W_{\rm c}$ gives
+\begin{align}
+\Psucc\geqslant\frac{W_{\rm c}(k_{\min})-6}{N}-e^{-4\pi^2}.
+\end{align}
+When $k_{\min}$ is a fixed positive fraction of $N$, the success probability is $\Theta(1)$. If instead the spectrum is confined to $\abs{\tilde{k}}\leqslant k_{\max}\leqslant N/8$, then
+\begin{align}
+\Psucc\leqslant\frac{(C_0+4e^{-\pi^2})k_{\max}+1}{N}+2e^{-9\pi^2/4},
+\end{align}
+where $C_0+4e^{-\pi^2}\simeq0.2938$.
+The Gaussian tails prevent inverse-$N$ decay from continuing to zero in the strict large-$N$ limit. For a DC tone, for example,
+\begin{align}
+\Psucc=\frac{W(0)}{N}=\frac{1}{N}+\qty(1-\frac{1}{N})e^{-4\pi^2}.\label{eq:dc-success}
+\end{align}
+Its limiting value is $e^{-4\pi^2}\simeq7.16\times10^{-18}$. A tone at any fixed nonzero frequency index has the same limiting background: away from a vanishing fraction of center frequencies, $\abs{\widetilde{k-n}}/\abs{\tilde n}$ tends to one. The approximately inverse-$N$ behavior discussed here describes the regime before this background becomes significant. For the implemented window at $T=1$, the DC tone instead has $P_{\rm impl}=1/N$ exactly.
+
+\cref{fig:accept} illustrates these regimes. Tones at a fixed fraction of $N$ have constant success probability, while low-frequency tones fall approximately as $1/N$. Since the window around center frequency $n$ has width $\abs{\tilde{n}}/(2\pi)$, the low frequencies pass through narrow windows and are mostly rejected. Near the Nyquist frequency, windows from both sides of $N/2$ overlap and produce the maximum.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/fig4_acceptance.pdf}
+\caption{Acceptance and post-selection probability. \textbf{(a)}~Discrete acceptance $W(k)/N$ at $N=16,64$, its continuum approximation $W_{\rm c}(\abs{\tilde{k}})/N$ (solid), and the low-frequency approximation $C_0\abs{\tilde{k}}/N$ (dashed). The horizontal dotted line marks the continuum value at the Nyquist frequency. Large symbols identify the four tones in \textbf{(b)} at $N=64$. \textbf{(b)}~Success probability versus $N$. Tones at fixed fractions of $N$ approach constants, while fixed low-frequency tones fall approximately as $1/N$. Dashed lines show the continuum or low-frequency predictions.  The vertical dotted line marks $N=64$.}
+\label{fig:accept}
+\end{figure*}
+
+Compared to the exact window, the implemented circuit retains the lower bound $1/N$ exactly because $\Gimpl(0,n)=1$ for every $n$. The same normalization argument used for the output-state error gives $\abs{\norm{\chi_{\rm impl}}-\norm{\chi}}\leqslant\varepsilon_G$. Its success probability $P_{\rm impl}=\norm{\chi_{\rm impl}}^2$ therefore obeys $\abs{\sqrt{P_{\rm impl}}-\sqrt{\Psucc}}\leqslant\varepsilon_G$.
+
+Each successful post-selection requires on average $1/\Psucc$ circuit applications. The upper bound above implies that even the most favorable inputs require more than eight applications on average at large $N$. When the input preparation can be coherently inverted, $\mu$ amplitude-amplification rounds succeed with probability $\sin^2((2\mu+1)\arcsin(\sqrt{\Psucc}))$~\cite{brassard2002}. At large $N$, at least two rounds are required to exceed $90\%$ success probability. We discuss the resulting resource costs in \cref{sec:resources}.
+
+% =====================================================================
+\section{Resources}
+\label{sec:resources}
+The circuit uses $7\ell+p+6$ qubits. \cref{tab:gates} lists the exact gate counts for the phase-controlled restoring adders. The divider contributes $6(\ell+p)\ell^2+\order{(\ell+p)\ell}$ singly and doubly controlled phases. With polynomial angles at $\ell=\smallEll$, $p=\smallP$, $d=\smallD$, and $T=1$, the circuit contains $\gatesTen$ gates on $\smallQubits$ qubits and \cref{eq:epsG}, evaluated with the numerical estimate of $\eta_{\smallD}(1)$, gives $\varepsilon_G=\epsGTen$. We chose Draper adders for simplicity, and Toffoli-based adders would reduce the constant~\cite{haner2018}. An $\ell$-controlled X or a $(\abs{\mathcal{S}}+1)$-controlled $R_y$ decomposes into $\order{\ell}$ or $\order{\abs{\mathcal{S}}}$ elementary gates with one borrowed work qubit~\cite{barenco1995}, and the registers $A$ and $B$, which are idle during the rotation stage, can lend it. For $T=2^r$, the rotation stage uses $b=p+r$ quotient bits, and the numbers of subset rotations and of elementary gates are
+\begin{align}
+N_{\rm rot}&=\sum_{j=1}^{\min(d,b)}\binom{b}{j},\nonumber\\
+N_U&=\order{(\ell+p)\ell^2+\sum_{j=1}^{\min(d,b)}j\binom{b}{j}}.
+\label{eq:gate-general}
+\end{align}
+These counts assume nonzero coefficients and decompose each controlled rotation into $\order{j}$ elementary gates. The rejection flag for general $T$ (\cref{app:cutoff}) costs only $\order{\ell}$ additional gates and uses the existing scratch registers. When $d\geqslant b$, and for exact angles, the sums are $2^b-1$ and $b2^{b-1}$; increasing $d$ further changes the compiled angles without adding gates.
+
+\begin{table}[tb]
+\caption{Exact gate counts of the $T=1$ circuit $U$ of \cref{eq:U}, with $L=\ell+p$ and $\bar{\ell}=\ell+1$. Multi-controlled gates are counted as single gates, and controls on $\ket{0}$ are counted without the X gates that would conjugate them. The last row lists, for each subset size $1\leqslant\abs{\mathcal{S}}\leqslant\min(d,p)$, the rotations controlled by the rejection flag and the $\abs{\mathcal{S}}$ quotient bits of a subset $\mathcal{S}$. It assumes that every coefficient $\alpha_{\mathcal{S}}$ with $\abs{\mathcal{S}}\leqslant\min(d,p)$ is nonzero, which holds except on a measure-zero set of polynomials. For exact angles, the same counts hold with $\min(d,p)$ replaced by $p$.}
+
+\label{tab:gates}
+\begin{ruledtabular}
+\begin{tabular}{lc}
+Gate & Count\\
+\hline
+Hadamard & $13\ell+8L\bar{\ell}$\\
+controlled phase & $\frac{1}{2}(13\ell^2-3\ell)+L\bar{\ell}(5\bar{\ell}-3)$\\
+doubly controlled phase & $L\bar{\ell}(\bar{\ell}+1)$\\
+SWAP & $12\lfloor\ell/2\rfloor+2L\ell+8L\lfloor\bar{\ell}/2\rfloor$\\
+CNOT & $14\ell+6L+2$\\
+X & $6L+2$\\
+$\ell$-controlled X & 4\\
+controlled $R_y$ & 1\\
+$(\abs{\mathcal{S}}+1)$-controlled $R_y$ & $\binom{p}{\abs{\mathcal{S}}}$\\
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+
+For analysis, let $\delta=\epsilon\sqrt{\Psucc}/2$ and $\lambda=\log(1/\delta)$, with natural logarithms unless a base is shown, and $0<\delta\ll1$ for the asymptotic statements. For parameter selection we can use a bound $P_{\min}$ satisfying $0<P_{\min}\leqslant\Psucc$ instead of $\Psucc$. The default $P_{\min}=1/N$ applies to every signal.
+
+With exact angles, one sufficient parameter choice is:
+\begin{align}
+\begin{split}
+p&=\left\lceil\log_2(2c_g/\delta)\right\rceil,\\
+T&=2^{\left\lceil\log_2(\max\{1,\sqrt{\log(2/\delta)/(2\pi^2)}\})\right\rceil},
+\end{split}
+\label{eq:parameters}
+\end{align}
+which makes each of the two terms of \cref{eq:epsG} at most $\delta/2$. These choices give $T=\Theta(\sqrt{\lambda})$, $p=\log_2(1/\delta)+\order{1}$, and $b=\log_2(1/\delta)+\tfrac{1}{2}\log_2(\lambda)+\order{1}$. For the polynomial choice, a sufficient choice is
+\begin{align}
+\begin{split}
+p&=\left\lceil\log_2(3c_g/\delta)\right\rceil,\\
+T&=2^{\left\lceil\log_2(\max\{1,\sqrt{\log(3/\delta)/(2\pi^2)}\})\right\rceil},\\
+d&=\max\qty{b,\,1+\left\lceil5\sqrt{T}\log(3c_\varphi T^{3/2}/\delta)\right\rceil}.
+\end{split}
+\label{eq:parameters-poly}
+\end{align}
+Using \cref{eq:etarate}, each term in \cref{eq:epsG} is then at most $\delta/3$, with a sufficient degree $d=\order{\lambda^{5/4}}$. Since $d\geqslant b$, this choice is saturated: it uses the same rotations as exact angles, with a larger error bound. A better allocation of the error budget is possible in specific cases, as illustrated by the numerical example below.
+
+For $\delta>3e^{-2\pi^2}\approx8\times10^{-9}$, the cutoff $T=1$ already places the tail below $\delta/3$, and \cref{eq:parameters} also gives $T=1$. For polynomial angles in this regime, \cref{app:cheb} gives the analytic bound $\eta_d(1)\leqslant(3200/7)(17/10)^{-(d-1)}$, so a sufficient choice is
+\begin{align}
+\begin{split}
+p&=\left\lceil\log_2(3c_g/\delta)\right\rceil,\\
+d&=1+\left\lceil\frac{\log(4800/(7\delta))}{\log(17/10)}\right\rceil.
+\end{split}\label{eq:parameters-T1}
+\end{align}
+Both $p$ and $d$ depend logarithmically on $1/\delta$ in this regime. This degree exceeds $p$ for every $\delta<1$, so this choice is again saturated.
+
+To see why the relation~\eqref{eq:parameters} is optimal in this construction at fixed gate count, consider a rotation stage with all $2^b-1$ subsets, including exact angles and the saturated polynomial regime $d\geqslant b$. With exact angles, the interpolation term vanishes without changing the gate count. The remaining bound is
+\begin{align}
+c_g T2^{-b}+e^{-2\pi^2T^2}.
+\end{align}
+Treating $T$ as continuous, its minimum satisfies $2\pi^2T^2\simeq b\log(2)$ up to logarithmic and constant factors. Thus $T=\Theta(\sqrt{b})$ and $p=b-\tfrac{1}{2}\log_2(b)+\order{1}$. The tail at the stationary point is smaller than the truncation term by a factor $4\pi^2T^2$. The choice in \cref{eq:parameters} attains the same asymptotic order. Conversely, certifying error $\delta$ with \cref{eq:epsG} requires $p\geqslant\log_2(c_g/\delta)$ and $T\geqslant\sqrt{\lambda/(2\pi^2)}$. Writing $b_{\min}=\lceil\log_2(c_g/\delta)\rceil+\lceil\log_2(\max\{1,\sqrt{\lambda/(2\pi^2)}\})\rceil$, these conditions require $b\geqslant b_{\min}$. For polynomial angles, bounding the interpolation term via \cref{eq:etarate} requires $d=\Omega(\sqrt{T}\,\lambda)$, hence $d\geqslant b_{\min}$ asymptotically. 
+Thus, a polynomial with $d<b$ still has $d\geqslant b_{\min}$, so its rotation stage contains all nonempty subsets of any $b_{\min}$ of the bits. It costs $\Omega(b_{\min}2^{b_{\min}})=\Omega(\lambda^{3/2}/\delta)$ and cannot improve on exact angles in gate count.
+
+This optimality argument has three limitations. First, it compares only circuits of the present form, in which the rotation stage is built from subset rotations and the error is bounded through \cref{eq:epsG,eq:etarate}; it is not a lower bound on every circuit that implements the window. Second, it is asymptotic in $1/\delta$. Since $t$ never exceeds $N/2$, at fixed $N$ one can instead take $T=N$, which removes the tail term entirely and uses at most $p+\ell$ quotient bits. Third, the counts above decompose every rotation separately; the joint compilation described below lowers them.
+
+Substitution in \cref{eq:gate-general} gives the gate count and a constructive depth bound per application of $U$:
+\begin{align}
+N_U&=\order{(\ell+\lambda)\ell^2+\frac{\lambda^{3/2}}{\delta}},\nonumber\\
+D_U&=\order{(\ell+\lambda)\ell+\frac{\lambda^{3/2}}{\delta}}.
+\label{eq:resources-error}
+\end{align}
+For the depth, assume unrestricted connectivity and parallel execution of gates on disjoint qubits. An exact $x$-qubit QFT and an uncontrolled Draper adder each have depth $\order{x}$. The restoring addition can attain this depth by using the existing copy of the denominator in $A'$: clear $D$, compute $D=f_b\nu_n$, add $D$ to $R$ with an uncontrolled adder, then undo the masking and restore $D=\nu_n$. The masking uses $2\ell$ Toffoli gates and $2\ell$ CNOTs in depth $\order{\ell}$, with no new qubits. The $\ell+p$ dependent division steps, in both compute and uncompute, therefore have total depth $\order{(\ell+p)\ell}$. The controlled rotations are executed consecutively, with $\order{j}$ depth per decomposition, giving the second term in \cref{eq:resources-error}.
+
+The rotation depth can be reduced by compiling the entire rotation stage into a single uniformly controlled single-qubit gate, whose angle is selected by the $b$ quotient bits and $f_s$. Using the cleared $D$ and $f_b$ as scratch space gives $\order{2^b}$ gates and depth $\order{b+2^b/(\ell+b)}$~\cite{yuan2023}, with no additional qubits. Thus, this joint compilation gives
+\begin{align}
+N_U^{\rm joint}&=\order{(\ell+\lambda)\ell^2+\frac{\sqrt{\lambda}}{\delta}},\nonumber\\
+D_U^{\rm joint}&=\order{(\ell+\lambda)\ell+\frac{\sqrt{\lambda}}{\delta(\ell+\lambda)}}.
+\label{eq:resources-joint}
+\end{align}
+In the joint compilation, the angle of every quotient pattern is set directly, so exact angles, i.e., the angle $F(q/2^p)$ for each quotient $q$ with $f_s=0$, cost the same as any polynomial and remove the interpolation error; the polynomial offers no saving there.
+In particular, the exponential rotation term in the depth can be reduced by at least a factor $\ell$ relative to \cref{eq:resources-error}; compiling the rotations together also saves a factor $\lambda$ in their gate count. The same asymptotic choice of $p$ and $T$ minimizes the error at fixed $b$.
+
+The qubit count remains $7\ell+p+6=\order{\ell+\lambda}$ since the divider already retains the integer quotient bits. If $r>\ell$, the extra quotient bits are zeros and their controlled rotations can be omitted. 
+
+\begin{table*}[!tbp]
+\caption{Resource conventions per application of $U$, before input preparation or success amplification. Here $A_g=(\ell+p)\ell^2$, $A_d=(\ell+p)\ell$, and $R=\sum_{j=1}^{\min(d,b)}j\binom bj$. Gate and depth entries count one- and two-qubit gates with exact arbitrary angles, unrestricted connectivity, and parallel gates on disjoint qubits. The baseline row gives the direct serial schedule for the shared-control phase cascades. All rows use $7\ell+p+6$ qubits; $Q$ uses existing integer quotient bits when $T>1$. Exact macro counts in \cref{tab:gates} use a different convention: each multi-controlled gate counts once, with zero-controls free.}
+\label{tab:resource-conventions}
+\begin{ruledtabular}
+\begin{tabular}{@{}p{5.0cm}llp{3.6cm}@{}}
+Construction & Elementary gates & Depth & Existing work used\\
+\hline
+Phase-controlled restoration, separate rotations & $\order{A_g+R}$ & $\order{A_g+R}$ & Borrowed work for rotations\\
+Masked restoration, separate rotations & $\order{A_g+R}$ & $\order{A_d+R}$ & $A'$ and $D$ for masking\\
+Masked restoration, joint rotation & $\order{A_g+2^b}$ & $\order{A_d+b+2^b/(\ell+b)}$ & Cleared $D,f_b$ for joint stage\\
+\end{tabular}
+\end{ruledtabular}
+\end{table*}
+
+For example, take $\epsilon=\exampleError$ and a certified $P_{\min}=\examplePmin$, so $\delta_{\min}\simeq\exampleDelta$. The equal-budget choice in \cref{eq:parameters-T1} is $(p,T,d)=(\exampleEqualP,\exampleCutoff,\exampleEqualD)$, for which the certified window-error bound is at most $\exampleEqualBound$. An alternative choice that improves over this example is $(p,T,d)=(\exampleP,\exampleCutoff,\exampleD)$: reducing $p$ cuts the number of polynomial rotations, while increasing $d$ reduces interpolation error without adding rotations, since both choices satisfy $d\geqslant p$. For this second choice, the $T=1$ interpolation bound above and \cref{eq:epsG} give
+\begin{align}
+    \varepsilon_G\leqslant\exampleBound<\delta_{\min},
+\end{align}
+which meets the target output-state error $\epsilon=\exampleError$. Here, truncation uses most of the error budget, and $d$ increases until the interpolation bound fits the remainder. Since $d\geqslant p$, the exact-angle choice with the same $p$ uses the same $2^{\exampleP}-1$ rotations and has the smaller bound $c_g2^{-\exampleP}+e^{-2\pi^2}$.
+
+Using this less expensive setup, choose $\ell=\exampleEll\approx(\lambda^{3/2}/\delta_{\min})^{1/3}$, i.e., $N=2^{\exampleEll}$. This circuit uses $\exampleQubits$ qubits and $2^{\exampleP}-1=\exampleRotations$ subset rotations. \cref{tab:gates} gives $\exampleBaseGates$ gates per application of $U$ in its counting convention. The restoring-block replacement adds $\exampleMaskOverhead$ gates, giving $\exampleMaskedGates$ gates, still counting each multi-controlled gate as one. Decomposing these gates separately gives $\exampleElementaryGates$ one- and two-qubit gates, including $\exampleCnotGates$ CNOTs, with the explicit decomposition described in \cref{app:depth}~\cite{zindorf2025}, excluding input preparation, post-selection repetitions, and synthesis of arbitrary rotations into a finite gate set.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig5_resources.pdf}
+
+\caption{Gate counts versus signal size $\ell=\log_2(N)$ at $p=\smallP$, $d=\smallD$, and $T=1$. Symbols count gates in the constructed circuit for $\ell\leqslant8$, and lines give the formulas in \cref{tab:gates}. The legend groups gates by type. Each multi-controlled gate counts as one gate. The number of controlled rotations is independent of $\ell$.}
+\label{fig:resources}
+\end{figure}
+
+With separate decompositions, the rotation contribution is $\order{\log^{3/2}(1/(\epsilon\sqrt{\Psucc}))/(\epsilon\sqrt{\Psucc})}$ elementary gates and depth. The cost is polylogarithmic in $N$ when $1/\epsilon$ and $1/\Psucc$ each grow at most polylogarithmically in $N$, but polynomial in $1/\epsilon$. A reversible fixed-point evaluation of $P_d$~\cite{haner2018} would replace the subset expansion with arithmetic, at the cost of extra work registers and a separate analysis of rounding error. 
+
+Both repetition and amplification of the post-selection need a lower bound on the implemented success probability $P_{\rm impl}$. We use
+\begin{align}
+P_{\min}^{\rm impl}=\max\left\{\frac1N,
+\left[\max\{0,\sqrt{P_{\min}}-\varepsilon_G\}\right]^2\right\}.
+\label{eq:implemented-promise}
+\end{align}
+The first entry, $1/N$, holds for every input by \cref{eq:implemented-floor}. The second applies when a larger lower bound $P_{\min}$ on the exact success probability is known, for example from the spectral support of the signal (\cref{sec:psucc}), and it accounts for the window error through $\abs{\sqrt{P_{\rm impl}}-\sqrt{\Psucc}}\leqslant\varepsilon_G$.
+
+Without amplification, the post-selection is simply repeated: each output requires an expected $1/P_{\rm impl}$ applications of the circuit, and $\lceil\log(1/\alpha)/P_{\min}^{\rm impl}\rceil$ independent attempts fail with probability at most $\alpha$. This is the only option when the input arrives as copies of an unknown state, and then each output consumes $\order{1/P_{\rm impl}}$ copies. When the input is instead prepared by a known unitary, $\ket{\psi}=U_{\rm in}\ket{0}$, whose inverse is available, the post-selection can be amplified. If $\Psucc$ is unknown, exponential search uses an expected $\order{1/\sqrt{\Psucc}}$ applications of $UU_{\rm in}$ and their inverses~\cite{boyer1998,brassard2002}. Fixed-point amplitude amplification succeeds with probability $1-\epsilon_{\rm f}^2$ using $\order{\log(2/\epsilon_{\rm f})/\sqrt{P_{\min}^{\rm impl}}}$ applications~\cite{yoder2014}. These factors multiply the circuit depth as well, including the depth of $U_{\rm in}$ and the reflections. For $\varepsilon_G\leqslant\delta$ and $\epsilon<1$, $P_{\rm impl}=\Theta(\Psucc)$, so these asymptotic factors also apply to the implemented circuit.
+
+% =====================================================================
+\section{Classical comparators}\label{sec:classical}
+
+A quantum circuit outputs a state, not the $N^2$ coefficients of the time-frequency plane. A fair classical comparison is therefore not with writing out the plane, which costs $\order{N^2\log(N)}$, but with the tasks that the quantum output supports: drawing samples $(n,j)$ from the S-transform distribution $\mathcal{P}(n,j)=\abs{S[j,n]}^2/\sum\abs{S}^2$, and estimating a few observables. \cref{tab:comparison} summarizes the costs discussed below.
+
+If $h$ is given as an array, exact samples from $\mathcal{P}(n,j)$ can be drawn after $\order{N\log(N)}$ preprocessing, in expected $\order{N\log(N)}$ time per sample (\cref{thm:classical} in \cref{app:classical}). The sampler exploits a structural property of the transform. By Parseval's identity, the weight of row $n$ is $\sum_j\abs{S[j,n]}^2=\sum_k\abs{H[k]}^2G(k-n,n)^2$, a sum over signal frequencies without interference between different $k$. The row index can therefore be drawn classically by rejection: draw $k$ with probability $\abs{H[k]}^2$ and $n$ uniformly, and accept with probability $G(k-n,n)^2$. The acceptance probability is exactly $\Psucc\geqslant1/N$, so it requires at most $N$ expected trials. Only the time index $j$ requires interference, and it is drawn after computing the single row $n$ of \cref{eq:S} with one fast Fourier transform. The same structure underlies \cref{eq:accept}: the success probability is an average over frequencies, which is why it is fixed by the signal-independent function $W$. The discrete orthonormal S-transform, a different and non redundant representation~\cite{stockwell2007}, also costs $\order{N\log(N)}$~\cite{wang2009}.
+
+Consider first a signal supplied as an explicit array of $N$ samples. Preparing $\ket{\psi}$ from a generic array requires $\Omega(N)$ gates~\cite{shende2006,plesch2011}, so one post-selected quantum sample costs $\Omega(N)$, against $\order{N\log(N)}$ classically, and there is no exponential separation for sampling. Samples also estimate diagonal observables, i.e., bounded functions $f(n,j)$ of the outcome. To accuracy $\epsilon_{\rm obs}$ and confidence $1-\alpha$, the classical cost is:
+\begin{align}
+\order{\frac{(N\log(N)+C_f)\log(1/\alpha)}{\epsilon_{\rm obs}^2}}
+\end{align}
+
+Where $C_f$ is the cost of evaluating $f$. Amplitude estimation on the quantum output improves the dependence on $\epsilon_{\rm obs}$, at cost $\tilde{\mathcal{O}}((N+N_U+C_f)/(\epsilon_{\rm obs}\sqrt{\Psucc}))$. We do not prove a lower bound for observable estimation, since some observables, such as the identity, need no state at all, and off-diagonal observables are not covered by classical sampling.\\
+
+The comparison changes when the signal is produced by a quantum process, $\ket{\psi}=U_{\rm in}\ket{0}$ with $N_{\rm in}=\mathrm{poly}(\ell)$, so that no classical description of $h$ is available. With amplitude amplification (\cref{sec:resources}), one copy of the output then costs $\order{(N_{\rm in}+N_U)/\sqrt{\Psucc}}$. This is polynomial in $\ell$ when both $1/\Psucc$ and $1/\epsilon$ are bounded by polynomials in $\ell$; under these conditions, the S-transform is an efficient quantum subroutine. The classical sampler above requires an explicit classical description of $h$, which is unavailable in this setting. It therefore does not rule out an advantage from sampling the quantum circuit output. Coherent use of the output, for example in a computation that depends on the phases of $S[j,n]$, is another possible application. We establish neither a sampling advantage for quantum-native inputs nor additional classical hardness due to the transform beyond that of preparing its input~\cite{aaronson2015}.
+
+% =====================================================================
+\section{Conclusion}\label{sec:discussion}
+
+We have constructed a quantum circuit that block-encodes the discrete S-transform, derived explicit bounds on its error, and obtained its post-selection probability in closed form. The post-selection probability is the spectral average of a signal-independent acceptance function and lies between $1/N$ and $0.1201+6/N$. The transform therefore efficiently passes signals whose spectral weight lies at frequencies of order $N$.
+
+The potential benefit lies with quantum-native inputs. When the signal is the output of an efficient quantum process, the circuit returns its full time-frequency representation as a quantum state at a polylogarithmic cost in $N$, provided both $1/\Psucc$ and $1/\epsilon$ grow at most polylogarithmically in $N$. A later quantum computation can then sample the S-transform distribution or use the state coherently, without ever writing out the $N^2$ coefficients. Several limitations remain. The number of multi-controlled rotations grows as $1/(\epsilon\sqrt{\Psucc})$ up to logarithmic factors, so the cost is polynomial in $1/\epsilon$. We do not include the cost of compiling the multi-controlled rotations into a fault-tolerant gate set, and we ignore rotation-angle error and noise. We leave the identification of applications with a demonstrated advantage for future work.\\
+
+\begin{acknowledgments}
+This work began at the 2026 Helen Diller Quantum Center hackathon, where it won second place. We used large language model assistants (Claude, Anthropic) to help write and test the simulation code, to cross-check derivations, and to edit the manuscript. The authors reviewed all AI-assisted content and take full responsibility for it. EZ is supported by the Adams Fellowships Program of the Israel Academy of Sciences and Humanities. 
+\end{acknowledgments}
+\begin{table*}[!tbp]
+\caption{Cost of S-transform tasks for a signal of length $N$, supplied as an explicit array except in the last row. Classical costs include all preprocessing. Observable rows hold with confidence $1-\alpha$, and $C_f$ is the cost of evaluating $f$. The quantum observable entry is the cost of fixed-point amplitude amplification followed by amplitude estimation with an $\order{N}$-gate state preparation, up to logarithmic factors; it is an upper bound, not a lower bound. The $\Omega(N)$ entry is the worst-case cost of loading a generic array. A quantum-native input is a state $\ket{\psi}=U_{\rm in}\ket{0}$ with $U_{\rm in}$ of gate count $N_{\rm in}$, and $N_U$ is the gate count of $U$.}
+\label{tab:comparison}
+\begin{ruledtabular}
+\begin{tabular}{@{}p{6.4cm}ll@{}}
+Task & Classical & Quantum\\
+\hline
+full $N\times N$ plane & $\order{N^2\log(N)}$ & not produced\\
+one sample (classical input) & $\order{N\log(N)}$ & $\Omega(N)$\\
+diagonal observable $f(n,j)\in[0,1]$ to $\pm\epsilon_{\rm obs}$ (classical input) & $\order{\frac{(N\log(N)+C_f)\log(1/\alpha)}{\epsilon_{\rm obs}^2}}$ & $\tilde{\mathcal{O}}\qty(\frac{N+N_U+C_f}{\epsilon_{\rm obs}\sqrt{\Psucc}})$\\
+one output state (q-native input) & not applicable & $\order{\frac{N_{\rm in}+N_U}{\sqrt{\Psucc}}}$\\
+\end{tabular}
+\end{ruledtabular}
+\end{table*}
+\bibliography{refs}
+\clearpage
+
+% =====================================================================
+
+\appendix
+\setcounter{secnumdepth}{4}
+\onecolumngrid
+
+\section{Block encoding}\label[appendix]{app:block}
+
+\begin{theorem}\label{thm:block}
+Let the window block act as \cref{eq:W} with $\Gamma=G$. Then the amplitudes of $U$ are given by \cref{eq:amp}, the probability of finding $C$ in $\ket{0}$ is given by \cref{eq:Psucc}, and the post-selected state of $AB$ is proportional to $\sum_{n,j}S[j,n]\ket{n}\ket{j}$.
+\end{theorem}
+
+\begin{proof}
+The first stage prepares $N^{-1/2}\sum_{n,k}H[k]\ket{n}\ket{k}$. The subtraction relabels $k=m+n$, giving $N^{-1/2}\sum_{n,m}H[m+n]\ket{n}\ket{m}$. By \cref{eq:W} the $C=0$ component after the window is $N^{-1/2}\sum_{n,m}H[m+n]G(m,n)\ket{n}\ket{m}$. The final QFT maps it to $N^{-1}\sum_{n,j}\qty[\sum_mH[m+n]G(m,n)\omega^{mj}]\ket{n}\ket{j}$. The bracket equals $\sqrt{N}\,S[j,n]$ by \cref{eq:S}. Parseval's identity in $j$ gives the second form of \cref{eq:Psucc}.
+\end{proof}
+
+\section{Window block}
+\label[appendix]{app:window}
+
+This appendix first gives the $T=1$ construction used in the numerical checks, then extends its rejection flag and rotation to general $T$ in \cref{app:cutoff}. It follows a computational basis state through the window block $\mathcal{W}$ of \cref{fig:circuit}(b) and proves \cref{eq:Gimpl}. Since $\mathcal{W}$ is linear, its action on basis states fixes its action on the superposition prepared by the first two stages of $U$. Throughout, $[\,\cdot\,]$ equals 1 if the condition inside holds and 0 otherwise. A register that holds the integer $x=\sum_i2^ix_i$ is written $\ket{x}$, and bit 0 is the least significant.
+
+\subsection{Registers}\label[appendix]{app:registers}
+
+\cref{tab:registers} lists the registers. In addition to $A$, $B$, and $C$, the block uses eight work registers. Four of them ($B'$, $A'$, the quotient $Q$, and the remainder $R$) hold intermediate arithmetic values; the padded denominator $D$ and the borrow flag $f_b$ are scratch space for the divider; and $f_0$ and $f_s$ are one-bit flags.
+
+Each register is as wide as the largest value it receives. The centered absolute values satisfy $\abs{\tilde{x}}\leqslant N/2=2^{\ell-1}$, so $B'$ and $A'$ need $\ell$ qubits. The quotient is largest at $n=0$ and $\abs{\tilde{m}}=N/2$, where $q=2^{\ell+p-1}$, so $Q$ needs $\ell+p$ qubits. The divider is built for any denominator below $2^\ell$, and its remainder register carries one extra bit that records the sign of a trial difference, so $R$ and $D$ need $\ell+1$ qubits each. Adding the columns of \cref{tab:registers} gives $4\ell+(\ell+p)+2(\ell+1)+4=7\ell+p+6$ qubits.
+
+\begin{table}[!htb]
+\caption{Registers of the circuit and their content after the compute stage $\mathcal{C}$ of the window block, for the basis input $\ket{n}_A\ket{m}_B$.}
+\label{tab:registers}
+\begin{ruledtabular}
+\begin{tabular}{lcl}
+Register & Qubits & Content after $\mathcal{C}$\\
+\hline
+$A$ (frequency) & $\ell$ & $n$\\
+$B$ (signal) & $\ell$ & $m$\\
+$C$ (ancilla) & 1 & 0\\
+$B'$ & $\ell$ & $\abs{\tilde{m}}$\\
+$A'$ & $\ell$ & $\nu_n=\max(\abs{\tilde{n}},1)$\\
+$f_0$ (zero flag) & 1 & $[n=0]$\\
+$Q$ (quotient) & $\ell+p$ & $q=\lfloor2^pt\rfloor$\\
+$R$ (remainder) & $\ell+1$ & $2^p\abs{\tilde{m}}\bmod\nu_n$\\
+$D$ (denominator) & $\ell+1$ & 0\\
+$f_b$ (borrow flag) & 1 & 0\\
+$f_s$ (rejection flag) & 1 & $[t\geqslant T\ \text{or}\ (n=0,\,m\neq0)]$\\
+\hline
+Total & $7\ell+p+6$ &
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+
+\subsection{Compute stage}\label[appendix]{app:compute}
+
+The compute stage $\mathcal{C}$ acts on $A$, $B$, and the work registers and leaves $C$ untouched. It consists of four steps.
+
+The first step computes the centered absolute values. For $0\leqslant x<N$ the centered representative is $\tilde{x}=x$ for $x\leqslant N/2$ and $\tilde{x}=x-N$ for $x>N/2$, so that
+\begin{align}
+\abs{\tilde{x}}=\begin{cases}x, & x<N/2,\\ N-x, & x\geqslant N/2,\end{cases}\label{eq:absx}
+\end{align}
+where both lines give $N/2$ at $x=N/2$. The top bit $x_{\ell-1}$ equals $[x\geqslant N/2]$ and therefore selects the line. The sub-circuit of \cref{fig:subcircuits}(a) evaluates \cref{eq:absx} into an empty $\ell$-qubit register in three moves. First, $\ell$ CNOTs copy $x$ into the empty register. Second, $\ell$ CNOTs controlled by $x_{\ell-1}$ flip every bit of the copy, replacing it with the bitwise complement $2^\ell-1-x=N-1-x$ when $x\geqslant N/2$. Third, an adder controlled by $x_{\ell-1}$ adds one modulo $N$, which gives $N-x$. For $x<N/2$, the control is 0, and the copy stays $x$. The first step applies this sub-circuit twice, once from $B$ into $B'$ and once from $A$ into $A'$,
+\begin{align}
+\ket{n}_A\ket{m}_B\ket{0}_{B'}\ket{0}_{A'}\mapsto\ket{n}_A\ket{m}_B\ket{\abs{\tilde{m}}}_{B'}\ket{\abs{\tilde{n}}}_{A'}.
+\end{align}
+
+The second step prepares the denominator. The integer $\abs{\tilde{n}}$ vanishes only at $n=0$, where $t=\abs{\tilde{m}}/\abs{\tilde{n}}$ would be undefined, so a zero-frequency flag replaces it by one there. An $\ell$-controlled X with all controls on $\ket{0}$ sets $f_0$ to $[n=0]$, and a CNOT from $f_0$ onto the lowest bit of $A'$ adds one to $A'$ exactly when $A'$ holds 0. Afterwards $A'$ holds $\nu_n$,
+\begin{align}
+\ket{n}_A\ket{\abs{\tilde{n}}}_{A'}\ket{0}_{f_0}\mapsto\ket{n}_A\ket{\nu_n}_{A'}\ket{[n=0]}_{f_0}.
+\end{align}
+The flag is kept until the uncompute stage, which uses it to undo the CNOT.
+
+With the denominator in place, the third step performs the division and writes $q=\lfloor2^p\abs{\tilde{m}}/\nu_n\rfloor=\lfloor2^pt\rfloor$ into $Q$. The top $\ell$ bits of $q$ hold the integer part $\lfloor t\rfloor$ and its lowest $p$ bits hold the first $p$ binary digits of the fractional part of $t$, so that $t_q=q/2^p$ for $t<1$ [\cref{eq:tq}].
+
+The divider is binary long division in a reversible form~\cite{vedral1996,haner2018}. We describe the divider for a general numerator $0\leqslant a<2^\ell$ and denominator $1\leqslant\nu<2^\ell$; in the third step these are $a=\abs{\tilde{m}}$ and $\nu=\nu_n$. Long division of $2^pa$ by $\nu$ reads the bits of $2^pa$ from the most significant end (the $\ell$ bits of $a$ followed by $p$ zeros) and keeps a running remainder below $\nu$. At each step it doubles the remainder, appends the next bit, and subtracts $\nu $ if the result is at least $\nu $, recording the quotient digit 1 when it subtracts and 0 otherwise.
+
+A reversible circuit cannot branch on the comparison without recording its outcome. The divider therefore always subtracts, copies the sign of the difference into the borrow flag $f_b$, and adds $\nu $ back when the difference is negative (a ``restoring'' divider). Before the first step, $\ell$ CNOTs copy the denominator $\nu $ from $A'$ into $D$, because the Draper adder that subtracts it needs two operands of equal width.
+
+Step $s$ of the divider ($s=1,\dots,\ell+p$) writes the quotient bit $q_i$ with $i=\ell+p-s$, and it consists of seven operations [\cref{fig:subcircuits}(b)]. Let $\beta_s$ be the $s$th bit of the input stream, i.e., $\beta_s=a_{\ell-s}$ for $s\leqslant\ell$ and $\beta_s=0$ for $s>\ell$. First, $\ell$ SWAPs rotate $R$ cyclically by one place towards its top bit. Second, a CNOT from $\beta_s$ writes it into the lowest bit of $R$ (no gate is needed for $s>\ell$). Third, a Draper adder run in reverse replaces $R$ with $R-D$ modulo $2^{\ell+1}$. Fourth, a CNOT copies the top bit $R_\ell$ into $f_b$. Fifth, an X gate and a CNOT from $f_b$ set the quotient bit to $1\oplus f_b$. Sixth, an adder controlled by $f_b$ adds $D$ back to $R$. Seventh, an X gate on the quotient bit, a CNOT from the quotient bit onto $f_b$, and a second X gate add $f_b$ to itself and thereby clear it. After the last step, $\ell$ CNOTs from $A'$ clear $D$. The following lemma shows that this sequence performs long division.
+
+\begin{lemma}\label{lem:div}
+Let $1\leqslant \nu <2^\ell$ and $0\leqslant a<2^\ell$. The divider maps $\ket{a}\ket{\nu }\ket{0}_Q\ket{0}_R\ket{0}_D\ket{0}_{f_b}$ to $\ket{a}\ket{\nu }\ket{\lfloor2^pa/\nu \rfloor}_Q\ket{2^pa\bmod \nu }_R\ket{0}_D\ket{0}_{f_b}$.
+\end{lemma}
+
+\begin{proof}
+Let $\mathcal{N}_s$ be the integer whose binary digits are $\beta_1\dots\beta_s$, so that $\mathcal{N}_s=2\mathcal{N}_{s-1}+\beta_s$ and $\mathcal{N}_{\ell+p}=2^pa$. We show by induction that before step $s$ the register $R$ holds $\mathcal{N}_{s-1}\bmod \nu $, the flag is 0, and the quotient bits written so far are the digits of $\lfloor \mathcal{N}_{s-1}/\nu \rfloor$. This holds before step 1, where all three are zero. Since $R<\nu <2^\ell$, the top bit $R_\ell$ of the $(\ell+1)$-bit register is 0, so the cyclic shift acts as $R\mapsto2R$ and leaves the lowest bit 0. The CNOT then gives $R'=2R+\beta_s$, with $R'\equiv \mathcal{N}_s\pmod{\nu }$ and $0\leqslant R'\leqslant2\nu -1<2^{\ell+1}$. The difference $R'-\nu $ lies in $[-\nu ,\nu -1]$. A nonnegative difference is below $2^\ell$ and has $R_\ell=0$, while a negative difference is stored as $2^{\ell+1}+R'-\nu \geqslant2^{\ell+1}-\nu >2^\ell$ and has $R_\ell=1$. The top bit is therefore the borrow $[R'<\nu ]$, the flag takes this value, and the quotient bit becomes $[R'\geqslant \nu ]$. The controlled addition restores $R'$ when $R'<\nu $, so the register holds $R'-\nu \,[R'\geqslant \nu ]=\mathcal{N}_s\bmod \nu $. The seventh operation XORs the flag with the negated quotient bit, which equals the flag, and clears it. Long division gives $\lfloor \mathcal{N}_s/\nu \rfloor=2\lfloor \mathcal{N}_{s-1}/\nu \rfloor+[R'\geqslant \nu ]$, which completes the induction. After step $\ell+p$ the remainder is $\mathcal{N}_{\ell+p}\bmod \nu =2^pa\bmod \nu $ and the quotient is $\lfloor2^pa/\nu \rfloor$, and the final CNOTs return $D$ to 0.
+\end{proof}
+
+In the window block the divider receives $a=\abs{\tilde{m}}<2^\ell$ and $\nu=\nu_n$, with $1\leqslant\nu_n<2^\ell$, so \cref{lem:div} applies and the third step maps
+\begin{align}
+\ket{\abs{\tilde{m}}}_{B'}&\ket{\nu_n}_{A'}\ket{0}_Q\ket{0}_R\\
+&\mapsto\ket{\abs{\tilde{m}}}_{B'}\ket{\nu_n}_{A'}\ket{q}_Q\ket{2^p\abs{\tilde{m}}\bmod\nu_n}_R,
+\end{align}
+with $D$ and $f_b$ restored to 0.
+
+Finally, the fourth step sets the rejection flag. For $T=1$ this flag reduces to $f_s=[t\geqslant1]$, since $n=0$ and $m\ne0$ imply $t=\abs{\tilde{m}}\geqslant1$; \cref{app:cutoff} gives the construction for general $T$. Since $2^p$ is an integer, $q=\lfloor2^pt\rfloor\geqslant2^p$ holds exactly when $t\geqslant1$, i.e., when one of the $\ell$ integer bits $q_p,\dots,q_{\ell+p-1}$ is 1. An $\ell$-controlled X with all controls on $\ket{0}$ marks the case in which all of them are 0, and a following X gate inverts the mark, so that
+\begin{align}
+\ket{q}_Q\ket{0}_{f_s}\mapsto\ket{q}_Q\ket{[t\geqslant1]}_{f_s}.
+\end{align}
+
+Together, the four steps map
+\begin{align}
+\ket{n}_A\ket{m}_B\ket{0}_{\rm work}\mapsto\ket{n}_A\ket{m}_B\ket{\Xi(m,n)}_{\rm work},\label{eq:compute}
+\end{align}
+where
+\begin{align}
+\ket{\Xi(m,n)}={}&\ket{\abs{\tilde{m}}}_{B'}\ket{\nu_n}_{A'}\ket{[n=0]}_{f_0}\ket{q}_Q\notag\\
+&\otimes\ket{2^p\abs{\tilde{m}}\bmod\nu_n}_R\ket{0}_D\ket{0}_{f_b}\ket{[t\geqslant1]}_{f_s}\label{eq:Xi}
+\end{align}
+is the product of the basis states $\ket{x}$ that hold, in each work register, the integer listed in the last column of \cref{tab:registers}.  Every gate of $\mathcal{C}$ maps computational basis states to computational basis states: X, CNOT, SWAP, and multi-controlled X gates permute bit strings, and each Draper adder, although built from Fourier transforms, acts as the modular addition $\ket{a}\ket{b}\mapsto\ket{a}\ket{a\pm b}$ on its registers.
+
+\begin{figure*}[t]
+\centering
+\begin{tabular}{ll}
+(a) & (b)\\[2pt]
+\begin{quantikz}[column sep=0.22cm, row sep={0.62cm,between origins}]
+\lstick{$x_{\ell-1}$} & & \gate[3]{\mathrm{COPY}} & \ctrl{2} & \ctrl{2} & \rstick{$x_{\ell-1}$}\\
+\lstick{$x_{\ell-2..0}$} & \qwbundle{} & & & & \rstick{$x_{\ell-2..0}$}\\
+\lstick{$\ket{0}^{\otimes\ell}$} & \qwbundle{} & & \gate{X^{\otimes\ell}} & \gate{+1} & \rstick{$\ket{\abs{\tilde{x}}}$}
+\end{quantikz}
+&
+\begin{quantikz}[column sep=0.16cm, row sep={0.62cm,between origins}]
+\lstick{$\beta_s$} & & & \ctrl{1} & & & & & & & & & \\
+\lstick{$R_{\ell-1..0}$} & \qwbundle{} & \gate[2]{\mathrm{shl}} & \targ{} & \gate[3]{R{-}D} & & & & \gate[3]{R{+}D} & & & & \\
+\lstick{$R_\ell$} & & & & & \ctrl{2} & & & & & & & \\
+\lstick{$D$} & \qwbundle{} & & & & & & & & & & & \\
+\lstick{$f_b$} & & & & & \targ{} & & \ctrl{1} & \ctrl{-1} & & \targ{} & & \\
+\lstick{$q_i$} & & & & & & \gate{X} & \targ{} & & \gate{X} & \ctrl{-1} & \gate{X} &
+\end{quantikz}
+\end{tabular}
+\caption{Arithmetic subcircuits of $\mathcal{C}$. \textbf{(a)}~Centered absolute value: copy $x$, then conditionally complement the copy and add one to obtain $\abs{\tilde{x}}$. Both operations are controlled by the top bit $x_{\ell-1}$. \textbf{(b)}~One restoring-division step. Shift $R$ left, append input bit $\beta_s$, and subtract the denominator $D$. The top bit $R_\ell$ records the borrow in $f_b$, setting quotient bit $q_i=1-f_b$, where $i=\ell+p-s$. A controlled addition adds $D$ back into $R$ when the subtraction underflows, and the final three gates clear $f_b$.}
+\label{fig:subcircuits}
+\end{figure*}
+
+\subsection{Rotation stage}\label[appendix]{app:rotation}
+
+The rotation stage acts on $C$ and is controlled by $f_s$ and by the fractional bits $q_0,\dots,q_{p-1}$ of $Q$. It changes no work register, so the work registers stay in the basis state $\ket{\Xi(m,n)}$ and every control takes a definite value.
+
+The first gate is $R_y(\pi)$ on $C$, controlled by $f_s=1$. With $R_y(\theta)=e^{-\mathrm{i}\theta\sigma_y/2}$ as in \cref{sec:circuit}, it maps $\ket{0}$ to $\ket{1}$.
+
+The remaining gates implement $R_y(\Theta(t_q))$. For the polynomial choice, write the polynomial as $P_d(t)=\sum_{J=1}^d\gamma_Jt^J$, without a constant term because $P_d(t)=t\,\varphi_{d-1}(t)$. Raising \cref{eq:tq} to the $J$th power gives
+\begin{align}
+t_q^J=\sum_{i_1,\dots,i_J=0}^{p-1}2^{i_1+\dots+i_J-Jp}\,q_{i_1}\cdots q_{i_J}.
+\end{align}
+Each bit is 0 or 1, so $q_i^2=q_i$, and the product $q_{i_1}\cdots q_{i_J}$ equals $\prod_{i\in\mathcal{S}}q_i$, where $\mathcal{S}=\{i_1,\dots,i_J\}$ is the set of distinct labels in the tuple. Collecting the tuples by their set $\mathcal{S}$ yields \cref{eq:boolean} with
+\begin{align}
+\alpha_{\mathcal{S}}=\sum_{J=\abs{\mathcal{S}}}^d\gamma_J\sum_{\substack{(i_1,\dots,i_J)\\\{i_1,\dots,i_J\}=\mathcal{S}}}2^{i_1+\dots+i_J-Jp},\label{eq:alphaS}
+\end{align}
+where the inner sum runs over the $J$-tuples whose set of entries is exactly $\mathcal{S}$. A set $\mathcal{S}$ appears only in tuples of length $J\geqslant\abs{\mathcal{S}}$, and $J\leqslant d$, so no set with more than $d$ elements occurs. Since $\mathcal{S}\subseteq\{0,\dots,p-1\}$, also $\abs{\mathcal{S}}\leqslant p$. The coefficients depend only on the $\gamma_J$ and on $p$, and they are computed classically when the circuit is compiled. For the exact choice, the coefficients are those of \cref{eq:alphaF}. If the bits equal to 1 form the set $\mathcal{U}'$, then $t_q=t_{\mathcal{U}'}$, and the angle is $\sum_{\mathcal{S}\subseteq\mathcal{U}'}\alpha_{\mathcal{S}}=\sum_{\mathcal{U}\subseteq\mathcal{U}'}F(t_{\mathcal{U}})\sum_{\mathcal{U}\subseteq\mathcal{S}\subseteq\mathcal{U}'}(-1)^{\abs{\mathcal{S}}-\abs{\mathcal{U}}}=F(t_{\mathcal{U}'})$, since the inner sum vanishes unless $\mathcal{U}=\mathcal{U}'$. The empty set would carry $F(0)=0$, so \cref{eq:boolean} holds with $\Theta=F$ and no constant term.
+
+For every nonempty $\mathcal{S}$ that occurs (with $\abs{\mathcal{S}}\leqslant\min(d,p)$ for the polynomial choice, and every nonempty $\mathcal{S}$ for the exact choice) the circuit applies a gate $\mathcal{R}_{\mathcal{S}}$, an $R_y(\alpha_{\mathcal{S}})$ on $C$ controlled by $f_s=0$ and by $q_i=1$ for all $i\in\mathcal{S}$. On a basis state of the work registers, the controls are either all satisfied or not. Hence $\mathcal{R}_{\mathcal{S}}$ acts on $C$ as $R_y(\alpha_{\mathcal{S}})$ when $[t<1]\prod_{i\in\mathcal{S}}q_i=1$ and as the identity otherwise. Since $R_y(0)$ is the identity, both cases are covered by saying that $\mathcal{R}_{\mathcal{S}}$ acts on $C$ as
+\begin{align}
+R_y\qty([t<1]\,\alpha_{\mathcal{S}}\prod_{i\in\mathcal{S}}q_i).
+\end{align}
+Rotations about one axis compose by adding their angles, $R_y(\theta_1)R_y(\theta_2)=e^{-\mathrm{i}(\theta_1+\theta_2)\sigma_y/2}=R_y(\theta_1+\theta_2)$. The order of the gates $\mathcal{R}_{\mathcal{S}}$ therefore does not matter, and their product acts on $C$ as
+\begin{align}
+R_y\qty([t<1]\sum_{\mathcal{S}}\alpha_{\mathcal{S}}\prod_{i\in\mathcal{S}}q_i)=R_y\qty([t<1]\,\Theta(t_q)),
+\end{align}
+where the equality is \cref{eq:boolean}. The controlled $R_y(\pi)$ acts as $R_y([t\geqslant1]\,\pi)$ by the same argument. The rotation stage as a whole therefore maps
+\begin{align}
+&\ket{0}_C\ket{\Xi(m,n)}\mapsto\qty[\cos(\frac{\theta}{2})\ket{0}_C+\sin(\frac{\theta}{2})\ket{1}_C]\ket{\Xi(m,n)},\\
+&\theta=\begin{cases}\Theta(t_q), & t<1,\\ \pi, & t\geqslant1.\end{cases}\label{eq:rotation}
+\end{align}
+
+\subsection{Uncompute stage and the implemented window}\label[appendix]{app:prop}
+
+The uncompute stage applies $\mathcal{C}^\dagger$, which acts on $A$, $B$, and the work registers but not on $C$. By \cref{eq:compute}, $\mathcal{C}^\dagger$ maps $\ket{n}\ket{m}\ket{\Xi(m,n)}$ to $\ket{n}\ket{m}\ket{0}$. It does so on both branches of $C$, because the rotation stage left $A$, $B,$ and the work registers in the same basis state on each branch.
+
+\begin{proposition}\label{prop:window}
+Let $\nu_n=\max(\abs{\tilde{n}},1)$, $t=\abs{\tilde{m}}/\nu_n$ and $t_q=\lfloor2^pt\rfloor/2^p$. The window block $\mathcal{W}$ maps $\ket{n}_A\ket{m}_B\ket{0}_C\ket{0}_{\rm work}$ to
+\begin{align}
+\ket{n}_A\ket{m}_B\qty[\Gimpl(m,n)\ket{0}_C+\Gamma'(m,n)\ket{1}_C]\ket{0}_{\rm work},
+\end{align}
+with $\Gimpl$ given by \cref{eq:Gimpl} and $\Gamma'=\sin(\theta/2)$, where $\theta$ is the angle of \cref{eq:rotation}. In particular, $\mathcal{W}$ realizes \cref{eq:W} with $\Gamma=\Gimpl$, and all work registers return to $\ket{0}$.
+\end{proposition}
+
+\begin{proof}
+By \cref{eq:compute} the compute stage maps the input to $\ket{n}\ket{m}\ket{0}_C\ket{\Xi(m,n)}$. By \cref{eq:rotation} the rotation stage maps this state to $\ket{n}\ket{m}[\cos(\theta/2)\ket{0}_C+\sin(\theta/2)\ket{1}_C]\ket{\Xi(m,n)}$. The uncompute stage acts on each branch of $C$ separately and, by \cref{eq:compute}, maps $\ket{n}\ket{m}\ket{\Xi(m,n)}$ to $\ket{n}\ket{m}\ket{0}$. The output is therefore $\ket{n}\ket{m}[\cos(\theta/2)\ket{0}_C+\sin(\theta/2)\ket{1}_C]\ket{0}$. For $t<1$ the amplitude of $\ket{0}_C$ is $\cos(\Theta(t_q)/2)$, and for $t\geqslant1$ it is $\cos(\pi/2)=0$, which is \cref{eq:Gimpl}. Both amplitudes are real, and their squares add to one.
+\end{proof}
+
+\subsection{Variable cutoff}\label[appendix]{app:cutoff}
+
+For $T=2^r$ with $r>0$, the first three steps of the compute stage and all register widths are unchanged, and only the fourth step changes. It now sets $f_s=[t\geqslant T\ \text{or}\ (n=0,m\ne0)]$. The first condition is the OR of quotient bits $q_{p+r},\dots,q_{p+\ell-1}$ (false when $r\geqslant\ell$). To implement the union reversibly, compute this OR and $[m\ne0]$ into the cleared scratch bits $f_b$ and $D_0$, then toggle $f_s$ once controlled on $f_b=1$ and once controlled on $f_b=0,f_0=1,D_0=1$. Uncompute both scratch bits. The two conditions are disjoint, so the resulting XOR is their OR. The two zero tests and their inverses cost $\order{\ell}$ elementary gates and depth with a borrowed work qubit. No extra register is needed.
+
+In the rotation stage, replace the $p$ fractional controls by the $b=p+r$ bits below the cutoff and, for the polynomial choice, interpolate $\varphi$ on $[0,T]$. In the subset expansion and its proof, replace the upper bit index $p-1$ by $b-1$ while retaining the weights $2^{i-p}$. Bits beyond the actual quotient register are fixed at zero and require no physical qubits. Everywhere in the rotation proof, replace $[t<1]$ by $[f_s=0]$ and $[t\geqslant1]$ by $[f_s=1]$. The same uncompute argument then proves \cref{eq:Gimpl} for arbitrary $T$, including the exact zero-frequency row.
+
+\subsection{Gate counts}\label[appendix]{app:gates}
+
+For the exact $T=1$ table, we count each multi-controlled gate as one gate and do not count the X gates that would conjugate controls on $\ket{0}$. A QFT on $x$ qubits uses $x$ Hadamards, $x(x-1)/2$ controlled phases and $\lfloor x/2\rfloor$ SWAPs~\cite{nielsen2010}. A Draper adder on two $x$-qubit registers uses two QFTs and $x(x+1)/2$ controlled phases~\cite{draper2000}. In the controlled version, only the phase cascade is controlled, because the two QFTs cancel on the branch where the control is 0, so each phase gate gains one more control. A controlled adder of a classical constant uses two QFTs and $x$ singly controlled phases.
+
+Write $L=\ell+p$ and $\bar{\ell}=\ell+1$. The first step applies the absolute value twice, each time with $2\ell$ CNOTs and one controlled constant adder on $\ell$ qubits, for a total of $4\ell$ Hadamards, $2\ell(\ell-1)+2\ell=2\ell^2$ controlled phases, $4\lfloor\ell/2\rfloor$ SWAPs, and $4\ell$ CNOTs. The second step uses one $\ell$-controlled X and one CNOT. The third step uses $2\ell$ CNOTs to copy the denominator into $D$ and back, $\ell$ CNOTs to bring down the bits of $a$, and $L$ steps, each with one adder and one controlled adder on $\bar{\ell}$ qubits, $\ell$ SWAPs, three CNOTs and three X gates. Per step this amounts to $4\bar{\ell}$ Hadamards, $2\bar{\ell}(\bar{\ell}-1)+\bar{\ell}(\bar{\ell}+1)/2$ controlled phases, $\bar{\ell}(\bar{\ell}+1)/2$ doubly controlled phases and $4\lfloor\bar{\ell}/2\rfloor+\ell$ SWAPs. The fourth step uses one $\ell$-controlled X and one X. The rotation stage uses one controlled $R_y$ and one $(\abs{\mathcal{S}}+1)$-controlled $R_y$ for each nonzero $\alpha_{\mathcal{S}}$, i.e., $\binom{p}{\abs{\mathcal{S}}}$ rotations with $\abs{\mathcal{S}}+1$ controls for each size $1\leqslant\abs{\mathcal{S}}\leqslant\min(d,p)$ when all $\alpha_{\mathcal{S}}$ are nonzero. The top level of \cref{eq:U} adds $\ell$ Hadamards, two QFTs on $\ell$ qubits, and one Draper adder on $\ell$ qubits.
+
+The compute stage appears twice ($\mathcal{C}$ and $\mathcal{C}^\dagger$) and the rotation stage once. The Hadamard count is then $\ell+2\ell+2\ell+2(4\ell+4L\bar{\ell})=13\ell+8L\bar{\ell}$. The number of controlled phases
+\begin{align}
+&2\ell(\ell-1)+\frac{\ell(\ell+1)}{2}+2\qty{2\ell^2+L\qty[2\bar{\ell}(\bar{\ell}-1)+\frac{\bar{\ell}(\bar{\ell}+1)}{2}]}\\
+&\qquad=\frac{13\ell^2-3\ell}{2}+L\bar{\ell}(5\bar{\ell}-3),
+\end{align}
+and the doubly controlled phases number $L\bar{\ell}(\bar{\ell}+1)$. The SWAP count is $4\lfloor\ell/2\rfloor+2[4\lfloor\ell/2\rfloor+L(4\lfloor\bar{\ell}/2\rfloor+\ell)]=12\lfloor\ell/2\rfloor+2L\ell+8L\lfloor\bar{\ell}/2\rfloor$. The CNOT count is $2(4\ell+1+3\ell+3L)=14\ell+6L+2$, the X count is $2(3L+1)=6L+2$, and there are four $\ell$-controlled X gates. These are the entries of \cref{tab:gates}.
+
+\subsection{Depth and a concrete gate-count estimate}\label[appendix]{app:depth}
+
+An $x$-qubit QFT can be scheduled in $\order{x}$ layers: place the Hadamard on wire $i$ at time $2i$ and the controlled phase on wires $i<j$ at time $i+j$. These times preserve the required order of the Hadamards and phase gates, and distinct phase gates in the same layer act on disjoint wires. The final bit-reversal swaps add one layer. In a Draper adder, the phase cascade acts between two distinct registers. Its commuting gates can be grouped by the difference of their wire indices modulo $x$, giving at most $x$ layers, each with disjoint pairs. Together with the two QFTs, the uncontrolled adder has $\order{x}$ depth and $\order{x^2}$ gates.
+
+To avoid controlling every phase gate of the restoring adder on the same borrow flag, use the denominator retained in $A'$. At the start of the restoration, $A'$ and $D$ both hold $\nu_n$. Apply $\ell$ CNOTs from $A'$ to $D$ to clear $D$, then $\ell$ Toffoli gates with controls $f_b,A'_i$ and target $D_i$. The resulting value is $f_b\nu_n$. An uncontrolled addition on $\ell+1$ bits maps $R$ to $R+f_b\nu_n\bmod2^{\ell+1}$. Undo the Toffoli gates and the CNOTs to restore $D=\nu_n$. This is the same controlled addition on every computational basis state, with no relative phases, and hence on every superposition. Although the masking Toffolis share $f_b$ and are executed sequentially, their number is only $\ell$, so the full block has depth $\order{\ell}$. Its inverse has the same cost and depth.
+
+With $L=\ell+p$ and $\bar{\ell}=\ell+1$, the replacement affects $2L$ restoring adders in $\mathcal{C}$ and $\mathcal{C}^\dagger$. In \cref{tab:gates}, replace all $L\bar{\ell}(\bar{\ell}+1)$ doubly controlled phases by singly controlled phases, add $4L\ell$ CNOTs and $4L\ell$ Toffoli gates, and leave the other entries unchanged. The net increase in that table's gate convention is $8L\ell$. The qubit count and the implemented window are unchanged.
+
+For the example $\ell=\exampleEll$, $p=\exampleP$, $T=\exampleCutoff$, $d=\exampleD$, the revised counts are $\exampleH$ Hadamards, $\exampleCP$ controlled phases, $\exampleSwap$ SWAPs, $\exampleCX$ CNOTs, $\exampleToffoli$ Toffolis, $\exampleX$ X gates, four $\exampleEll$-controlled X gates, one controlled $R_y(\pi)$, and $\exampleRotations$ subset rotations. To estimate elementary gates, use the ancilla-free $x$-controlled $SU(2)$ decomposition of Ref.~\cite{zindorf2025}, Theorem 1, for $x\geqslant6$. It uses $12x-32$ CNOTs, $16x-48$ T gates, $8x-32$ Hadamards, and eight arbitrary single-qubit rotations. For $2\leqslant x\leqslant5$, compute the AND into $x-1$ clean bits of the already-cleared $D$ register, apply a singly controlled rotation, and uncompute, using $2(x-1)$ Toffolis and one controlled rotation. Summing with $x=j+1$ and multiplicity $\binom{\exampleP}{j}$ gives $\exampleRotationGates$ elementary gates for the subset rotations. Expanding a controlled phase into two CNOTs and three phase gates, a SWAP into three CNOTs, and a Toffoli into six CNOTs and nine single-qubit gates adds $\exampleOtherGates$ gates for the remaining circuit. This estimate also includes clean-AND decompositions of the four $\exampleEll$-controlled X gates and the X gates for controls on zero. The common negative $f_s$ control is conjugated by one X before the entire subset-rotation sequence and one X after it. Apart from this shared conjugation, the estimate assumes exact arbitrary rotations and performs no cancellations between successive controlled rotations.
+
+For the joint compilation in \cref{eq:resources-joint}, write the rotation as
+\begin{align}
+V=\sum_{q=0}^{2^b-1}\sum_{s=0}^1\ket{q,s}\!\bra{q,s}\otimes R_y(\theta_{q,s}),
+\qquad \theta_{q,0}=\Theta(q/2^p),\quad\theta_{q,1}=\pi.
+\end{align}
+This is a uniformly controlled gate on $b+2$ qubits. Lemma~6 of Ref.~\cite{yuan2023} implements an $x$-qubit uniformly controlled gate with $y$ clean ancillas in $\order{2^x}$ one- and two-qubit gates and depth $\order{x+2^x/(x+y)}$, returning the ancillas to zero. Here $D$ and $f_b$ supply $y=\ell+2$ such qubits, so the implementation preserves the subsequent uncomputation. Substituting $x=b+2$ and $2^b=\order{\sqrt{\lambda}/\delta}$ gives \cref{eq:resources-joint}. These bounds assume unrestricted connectivity. The explicit numerical counts above use separate decompositions; with joint compilation, the asymptotic gate-count balance instead occurs at $\ell\asymp(\sqrt{\lambda}/\delta)^{1/3}$ when $\ell\gg\lambda$.
+
+\section{Approximation error}\label[appendix]{app:error}
+
+\begin{theorem}\label{thm:window}
+For all $m$ and $n$, the implemented window of \cref{eq:Gimpl} obeys
+\begin{align}
+    \abs{\Gimpl(m,n)-G(m,n)}\leqslant\varepsilon_G=c_g2^{-p}+\tfrac{T}{2}\eta_d(T)+e^{-2\pi^2T^2},
+\end{align}
+with $\eta_d(T)$ defined in \cref{eq:etad} for the polynomial choice, and with the interpolation term absent for exact angles.
+\end{theorem}
+
+\begin{proof}
+For $n=0$, the error vanishes by the rejection flag and $\Theta(0)=0$. For $n\ne0$ and $t\geqslant T$, $\Gimpl=0$ and $G=g(t)\leqslant e^{-2\pi^2T^2}$. Otherwise, $t_q\leqslant t<t_q+2^{-p}$, and the triangle inequality gives
+\begin{align}
+    \abs{\Gimpl-G}\leqslant\abs{\cos(\frac{\Theta(t_q)}{2})-\cos(\frac{F(t_q)}{2})}+\abs{g(t_q)-g(t)}.
+\end{align}
+The first term vanishes for $\Theta=F$, and for $\Theta=P_d$ it is at most $\abs{P_d-F}(t_q)/2\leqslant T\eta_d(T)/2$. The second term is at most $c_g2^{-p}$ because $\max_{t\geqslant0}\abs{g'(t)}=c_g$. \cref{eq:etarate} bounds the interpolation term by $c_\varphi T^{3/2}e^{-(d-1)/(5\sqrt{T})}$.
+\end{proof}
+
+\begin{theorem}\label{thm:state}
+Let $\chi$ and $\chi_{\rm impl}$ be the unnormalized $C=0$ components of the output produced with $G$ and with $\Gimpl$, and let $E(k)=\sum_n(\Gimpl-G)(k-n,n)^2$. The post-selected states $\Phi=\chi/\norm{\chi}$ and $\Phi_{\rm impl}=\chi_{\rm impl}/\norm{\chi_{\rm impl}}$ satisfy \cref{eq:stateerr}, with the acceptance function $W$ of \cref{eq:accept}.
+\end{theorem}
+\begin{proof}
+The two circuits differ only in the window, and both restore the work registers. After the shift, the amplitude of $\ket{n}\ket{m}$ is $N^{-1/2}H[m+n]$. The final QFT preserves norms, so $\norm{\chi_{\rm impl}-\chi}^2=N^{-1}\sum_{n,m}\abs{(\Gimpl-G)(m,n)}^2\abs{H[m+n]}^2=N^{-1}\sum_k\abs{H[k]}^2E(k)$. The triangle inequality gives $\norm{\Phi_{\rm impl}-\Phi}\leqslant2\norm{\chi_{\rm impl}-\chi}/\norm{\chi}$, and $\norm{\chi}^2=N^{-1}\sum_k\abs{H[k]}^2W(k)$ by \cref{eq:accept}. The last inequality follows from $\norm{\chi_{\rm impl}-\chi}\leqslant\varepsilon_G$, which holds because $\abs{\Gimpl-G}\leqslant\varepsilon_G$ pointwise and the amplitudes $N^{-1/2}H[m+n]$ have unit norm, together with $\norm{\chi}^2=\Psucc$.
+\end{proof}
+
+\section{Analytic structure of the rotation angle}\label[appendix]{app:cheb}
+
+This appendix concerns the polynomial choice. It first derives the Bernstein bound for $T=1$, whose sampled evaluation is plotted in \cref{fig:error}(a), then proves the explicit bound of \cref{eq:etarate} for general $T$. Chebyshev interpolation of a function converges geometrically at a rate fixed by the largest Bernstein ellipse inside which the function is analytic~\cite{trefethen2013}. We first write $\varphi$ in a form whose singularities we can locate, then find the largest such ellipse, and finally convert analyticity into a bound on $\eta_d$. Throughout, the interval $[0,1]$ is mapped to $[-1,1]$ by $\xi=2t-1$, and $T_J(\xi)=\cos(J\vartheta)$ with $\xi=\cos(\vartheta)$ is the Chebyshev polynomial of degree $J$.
+
+\begin{proposition}\label{prop:cheb}
+The function $\varphi$ of \cref{eq:phi} continues to an even analytic function of $t$ inside the Bernstein ellipse $\mathcal{E}_\rho$ of $[0,1]$ for every $\rho<\rho_*$, where $\rho_*=1.7782$ is the Bernstein parameter of $t_*=(2\pi)^{-1/2}e^{\mathrm{i}\pi/4}$. For $1<\rho<\rho_*$, with $M_\rho=\sup_{\mathcal{E}_\rho}\abs{\varphi}$,
+\begin{align}
+\eta_d(1)\leqslant\frac{4M_\rho\,\rho^{-(d-1)}}{\rho-1}.\label{eq:bernstein}
+\end{align}
+\end{proposition}
+
+\begin{proof}
+We begin by rewriting $\varphi$ in an algebraic form. For $y\in[0,1]$ the number $2\arcsin(\sqrt{y})$ lies in $[0,\pi]$, and by the double-angle formula its cosine is $1-2\sin^2(\arcsin(\sqrt{y}))=1-2y$. Hence
+\begin{align}
+\arccos(1-2y)=2\arcsin(\sqrt{y}).\label{eq:arccos}
+\end{align}
+Set $\zeta=2\pi^2t^2$, so that $g(t)=e^{-\zeta}$, and define
+\begin{align}
+\mathcal{B}(\zeta)=\frac{1-e^{-\zeta}}{\zeta},\qquad\mathcal{A}(y)=\frac{\arcsin(\sqrt{y})}{\sqrt{y}}.
+\end{align}
+For real $t>0$ let $y=(1-e^{-\zeta})/2=\zeta\mathcal{B}(\zeta)/2\in[0,\frac{1}{2})$, so that $g=1-2y$. \cref{eq:arccos} gives $F(t)=2\arccos(g(t))=4\arcsin(\sqrt{y})$. Since $\sqrt{y}=\pi t\sqrt{\mathcal{B}(\zeta)}$, dividing by $t$ gives
+\begin{align}
+\varphi(t)=4\pi\sqrt{\mathcal{B}(\zeta)}\;\mathcal{A}\qty(\zeta\mathcal{B}(\zeta)/2),\qquad\zeta=2\pi^2t^2.\label{eq:phicont}
+\end{align}
+At $t=0$, both factors equal 1, reproducing $\varphi(0)=4\pi$.
+
+Next, we determine where the two factors of \cref{eq:phicont} are analytic. The function $\mathcal{B}$ is entire, since its Taylor series $\sum_{l\geqslant0}(-\zeta)^l/(l+1)!$ converges everywhere. It equals one at $\zeta=0$ and vanishes exactly where $e^{-\zeta}=1$ with $\zeta\ne0$, i.e., at $\zeta=2\pi\mathrm{i}l$ with integer $l\ne0$. The substitution $u=\sqrt{y}\,\tau$ in $\arcsin(\sqrt{y})=\int_0^{\sqrt{y}}(1-u^2)^{-1/2}\mathrm{d}u$ gives
+\begin{align}
+\mathcal{A}(y)=\int_0^1\frac{\mathrm{d}\tau}{\sqrt{1-y\tau^2}}.
+\end{align}
+For $y\notin[1,\infty)$ and $0\leqslant\tau\leqslant1$ the number $1-y\tau^2$ never lies on the half line $(-\infty,0]$. It is positive if $y$ is real and $ y < 1$, and it is not real if $y$ is not real and $\tau>0$. The principal square root is analytic away from that half line, so $\mathcal{A}$ is analytic on $\mathbb{C}\setminus[1,\infty)$. Near $y=1$ the expansion $\arcsin(\sqrt{y})=\pi/2-\sqrt{2(1-\sqrt{y})}\,[1+\order{1-\sqrt{y}}]$ shows that $\mathcal{A}$ has a square-root branch point there.
+
+Now consider a simply connected domain of the $t$ plane that contains $t=0$ and no point where $\mathcal{B}(2\pi^2t^2)=0$. In such a domain, $\sqrt{\mathcal{B}}$ has an analytic branch with $\sqrt{\mathcal{B}(0)}=1$, which is the positive root on the real axis. The right side of \cref{eq:phicont} is then analytic at every point where, in addition, $y=(1-e^{-\zeta})/2\notin[1,\infty)$. This condition reads $e^{-\zeta}\notin(-\infty,-1]$. Writing $e^{-\zeta}=-e^{v}$ with $v\geqslant0$ gives $\zeta=-v+\mathrm{i}\pi(2l+1)$, so the excluded points of the $\zeta$ plane are the rays $\zeta=-v+\mathrm{i}\pi(2l+1)$ with $v\geqslant0$ and integer $l$. Since $\zeta$ depends on $t$ only through $t^2$, the continuation is even in $t$.
+
+It remains to find the largest Bernstein ellipse that avoids these excluded points. The Bernstein parameter of a point $t$ with respect to $[0,1]$ is $\rho(t)=\abs{\xi+\sqrt{\xi^2-1}}$, with $\xi=2t-1$ and the root chosen so that $\rho\geqslant1$. Its level sets are the ellipses with foci 0 and 1 on which $\Lambda(t)=\abs{t}+\abs{t-1}=(\rho+\rho^{-1})/2$, so $\rho$ increases with $\Lambda$. The ellipse $\mathcal{E}_\rho$ contains no excluded point if $\Lambda$ exceeds $(\rho+\rho^{-1})/2$ at every excluded point, and we now find the minimum of $\Lambda$ over the excluded set.
+
+Each excluded value of $\zeta$ corresponds to two values $\pm t$ of $t$. Let $t$ be the root with $\mathrm{Re}(t)\geqslant0$. For $\mathrm{Re}(t)>0$ the other root has the larger $\Lambda$, since $\Lambda(-t)-\Lambda(t)=\abs{t+1}-\abs{t-1}>0$. Along a ray $\zeta=-v+\mathrm{i}\pi(2l+1)$, the modulus $\abs{\zeta}$ increases with $v$, while $\mathrm{Re}(\sqrt{\zeta})=[(\abs{\zeta}+\mathrm{Re}(\zeta))/2]^{1/2}$ decreases, because $\abs{\zeta}+\mathrm{Re}(\zeta)=[v^2+\pi^2(2l+1)^2]^{1/2}-v$ decreases. As $t=\sqrt{\zeta}/(\sqrt{2}\pi)$, the modulus $\abs{t}$ increases and $\mathrm{Re}(t)$ decreases with $v$, so $\abs{t-1}^2=\abs{t}^2-2\,\mathrm{Re}(t)+1$ and hence $\Lambda$ increase. The minimum of $\Lambda$ over each ray therefore lies at its endpoint $\zeta=\mathrm{i}\pi(2l+1)$.
+
+The endpoints and the zeros of $\mathcal{B}$ together form the points $\zeta=\mathrm{i}\pi l'$ with integer $l'\ne0$. There $t^2=\mathrm{i}l'/(2\pi)$, so $\abs{t}=(\abs{l'}/2\pi)^{1/2}$ and $\cos(\arg(t))=\pm2^{-1/2}$. At fixed $\arg(t)$,
+\begin{align}
+\frac{\partial\Lambda}{\partial\abs{t}}=1+\frac{\abs{t}-\cos(\arg(t))}{\abs{t-1}}>0,
+\end{align}
+because $\abs{t-1}^2=[\abs{t}-\cos(\arg(t))]^2+\sin^2(\arg(t))>[\abs{t}-\cos(\arg(t))]^2$. Hence $\Lambda$ grows with $\abs{l'}$, and the minimum over all excluded points is attained at $\zeta=\pm\mathrm{i}\pi$, i.e., at $t_*=(2\pi)^{-1/2}e^{\mathrm{i}\pi/4}$ and its complex conjugate. At these points $g(t_*)=e^{-\mathrm{i}\pi}=-1$ and $y=1$. Near $t_*$ we have $1-y=(1+e^{-\zeta})/2=(\zeta-\mathrm{i}\pi)/2+\order{(\zeta-\mathrm{i}\pi)^2}$ and $\zeta-\mathrm{i}\pi=4\pi^2t_*(t-t_*)+\order{(t-t_*)^2}$, while $\sqrt{\mathcal{B}}$ is analytic and nonzero, since $\mathcal{B}(\mathrm{i}\pi)=2/(\mathrm{i}\pi)$. The square-root branch point of $\mathcal{A}$ at $y=1$ is therefore a square-root branch point of $\varphi$ at $t_*$. Every ellipse $\mathcal{E}_\rho$ with $\rho<\rho_*=\rho(t_*)=1.7782$ is simply connected and contains none of the excluded points, so \cref{eq:phicont} is analytic in $\mathcal{E}_\rho$ and continues $\varphi$ there.
+
+Finally, we convert this analyticity into a bound on the interpolation error. Expand $\varphi=\sum_{J\geqslant0}\hat{\varphi}_JT_J$ in Chebyshev polynomials of $\xi$. If $\varphi$ is analytic in $\mathcal{E}_\rho$ and bounded there by $M_\rho$, its coefficients satisfy $\abs{\hat{\varphi}_J}\leqslant2M_\rho\rho^{-J}$~\cite{trefethen2013}. The interpolant $\varphi_{d-1}$ uses the $d$ zeros $\xi_l=\cos(\vartheta_l)$, $\vartheta_l=(2l+1)\pi/(2d)$ with $l=0,\dots,d-1$, of $T_d$. At these points
+\begin{align}
+T_{2zd\pm J'}(\xi_l)=\cos(z(2l+1)\pi\pm J'\vartheta_l)=(-1)^zT_{J'}(\xi_l)
+\end{align}
+for integers $z\geqslant1$ and $0\leqslant J'\leqslant d$, and $T_{(2z+1)d}(\xi_l)=\cos((2z+1)(2l+1)\pi/2)=0$. Interpolation therefore replaces each $T_J$ with $J\geqslant d$ by a polynomial $\hat{T}_J$ that is either zero or $\pm T_{J'}$ with $0\leqslant J'\leqslant d-1$, so that $\norm{\hat{T}_J}_\infty\leqslant1$, and it leaves the $T_J$ with $J\leqslant d-1$ unchanged. The error $\varphi-\varphi_{d-1}=\sum_{J\geqslant d}\hat{\varphi}_J(T_J-\hat{T}_J)$ then obeys
+\begin{align}
+\norm{\varphi-\varphi_{d-1}}_\infty\leqslant2\sum_{J\geqslant d}\abs{\hat{\varphi}_J}\leqslant4M_\rho\sum_{J\geqslant d}\rho^{-J}=\frac{4M_\rho\rho^{-(d-1)}}{\rho-1},
+\end{align}
+which is \cref{eq:bernstein}. Thus $\eta_d(1)=\order{\rho^{-d}}$ for each fixed $\rho<\rho_*$.
+\end{proof}
+
+A square-root branch point on the boundary of the analytic region makes the Chebyshev coefficients decay as $J^{-3/2}\rho_*^{-J}$~\cite{trefethen2013}. This is the rate drawn in \cref{fig:error}(a).
+
+The Bernstein bound above involves the sampled maximum $M_\rho$. To obtain the explicit bound of \cref{eq:etarate} for general $T$, we instead use an ellipse on which $\abs{\varphi}$ can be bounded analytically. Set $a=1/64$ and take the ellipse with foci $0,T$, the semimajor axis $T/2+a$, and the semiminor axis $\sqrt{aT+a^2}$. Its Bernstein parameter is $R_T=a_T+\sqrt{a_T^2-1}$, where $a_T=1+1/(32T)$. For $t=x+\mathrm{i} y$ in the filled ellipse,
+\begin{align}
+x\geqslant-a,\qquad y^2\leqslant4a(x+a),\qquad y^2-x^2\leqslant8a^2.
+\end{align}
+Writing $\zeta=2\pi^2t^2$ as above gives $\operatorname{Re}(\zeta)\geqslant-16\pi^2a^2$. For $-a\leqslant x\leqslant1/4$, the first two inequalities imply $\abs{xy}<1/(8\pi)$, so $\operatorname{Re}(e^{-\zeta})\geqslant0$. For $x\geqslant1/4$, they imply
+\begin{align}
+x^2-y^2\geqslant x^2-4a(x+a)\geqslant\frac{47}{1024}>\frac{\log(2)}{2\pi^2},
+\end{align}
+so $\abs{e^{-\zeta}}<1/2$. Throughout the ellipse, therefore, $\operatorname{Re}(e^{-\zeta})>-1/2$. The zeros of $\mathcal{B}$ are also excluded: they require $x^2=y^2$ and $\abs{xy}\geqslant1/(2\pi)$, whereas $x^2=y^2$ within this ellipse implies $x\leqslant2a+\sqrt{8}a<1/4$. Thus, \cref{eq:phicont} defines an analytic branch on the ellipse.
+
+The integral representation $\mathcal{B}(\zeta)=\int_0^1e^{-u\zeta}\,\mathrm{d}u$ gives $\abs{\mathcal{B}}\leqslant e^{16\pi^2a^2}$. With $z=(1-e^{-\zeta})/2$, we have $\operatorname{Re}(z)<3/4$, so the integral representation of $\mathcal{A}$ gives $\abs{\mathcal{A}(z)}\leqslant2$. Consequently,
+\begin{align}
+\sup_{\mathcal{E}_{R_T}([0,T])}\abs{\varphi}\leqslant8\pi e^{8\pi^2a^2}=8\pi e^{\pi^2/512}.
+\end{align}
+Rescaling $[0,T]$ to $[-1,1]$ and applying the same coefficient-tail and interpolation-aliasing argument as above give the following:
+\begin{align}
+\eta_d(T)\leqslant\frac{32\pi e^{\pi^2/512}}{R_T-1}R_T^{-(d-1)}.
+\end{align}
+For $T\geqslant1$, $R_T-1\geqslant1/(4\sqrt{T})$ and
+\begin{align}
+\log(R_T)=2\operatorname{arsinh}(\frac{1}{8\sqrt{T}})
+\geqslant\frac{2}{\sqrt{64T+1}}\geqslant\frac{1}{5\sqrt{T}},
+\end{align}
+where $\operatorname{arsinh}(x)=\int_0^x(1+u^2)^{-1/2}\,\mathrm{d}u\geqslant x/\sqrt{1+x^2}$. Substitution proves \cref{eq:etarate} with the universal constant $c_\varphi=64\pi e^{\pi^2/512}$.
+
+At $T=1$, a wider ellipse gives a faster rate, which supports the separate parameter choice in \cref{eq:parameters-T1}. We fix $\rho=17/10<\rho_*$ in \cref{eq:bernstein} and show that $M_{17/10}\leqslant80$. The ellipse has semimajor axis $1/2+a$, where $a=(\rho+\rho^{-1}-2)/4<1/(4\pi)$. The ellipse inequality $y^2-x^2\leqslant8a^2$ proved above gives $\abs{g(t)}\leqslant e^{16\pi^2a^2}<e$. For $\abs{t}\geqslant1/10$, write $z=(1-g(t))/2$, so $\abs{z}<(1+e)/2<2$. The principal arcsine satisfies $\abs{\operatorname{Re}(\arcsin(w))}\leqslant\pi/2$ and $\abs{\operatorname{Im}(\arcsin(w))}\leqslant\operatorname{arsinh}(\abs{w})$, the latter following from $\abs{\sin(u+\mathrm{i}v)}^2=\sin^2(u)+\sinh^2(v)$. Consequently $\abs{\arcsin(\sqrt{z})}<2$, and \cref{eq:phicont} gives $\abs{\varphi(t)}=4\abs{\arcsin(\sqrt{z})}/\abs{t}\leqslant80$, independently of the sign chosen for the square root. For $\abs{t}<1/10$, the integral representations of $\mathcal{A}$ and $\mathcal{B}$ instead give $\abs{\mathcal{B}}\leqslant e^{\pi^2/50}$ and $\abs{z}\leqslant(e^{\pi^2/50}-1)/2<0.11$, hence $\abs{\varphi(t)}\leqslant4\pi e^{\pi^2/100}/\sqrt{0.89}<15$. Substituting $M_{17/10}\leqslant80$ into \cref{eq:bernstein} yields
+\begin{align}
+\eta_d(1)\leqslant\frac{3200}{7}\qty(\frac{17}{10})^{-(d-1)},
+\end{align}
+which proves the $T=1$ parameter prescription.
+
+\section{Acceptance function}\label[appendix]{app:psucc}
+
+This appendix proves the properties of the acceptance function $W$ stated in \cref{sec:psucc}. Throughout, let
+\begin{align}
+\Upsilon(u)=\frac{e^{-4\pi^2u^2}}{(1+u)^2},\qquad I(z)=\int_z^\infty\Upsilon(u)\,\mathrm{d}u,\label{eq:Iz}
+\end{align}
+so that the low-frequency slope of \cref{sec:psucc} is $C_0=I(-\frac{1}{2})$.
+
+\begin{proposition}\label{thm:psucc}
+\leavevmode
+\begin{enumerate}
+\renewcommand{\theenumi}{\roman{enumi}}
+\renewcommand{\labelenumi}{(\theenumi)}
+\item Every input satisfies \cref{eq:bounds}.
+\item For $0<k\leqslant N/2$, the continuum acceptance of \cref{eq:wlimit} has the closed form
+\begin{align}
+W_{\rm c}(k)=k\,I\qty(\frac{2k}{N}-1)+(N-k)\,I\qty(1-\frac{2k}{N}),\label{eq:wclosed}
+\end{align}
+with $W_{\rm c}(0)=N\,I(1)+\frac{N}{2}e^{-4\pi^2}$, and \cref{eq:wbound} holds for every $k$.
+\item $W_{\rm c}(k)/N$ increases strictly for $0<k<N/2$, and its maximum is $W_{\rm c}(N/2)/N=I(0)=0.12006$. Consequently, every input satisfies $\Psucc\leqslant0.1201+6/N$.
+\item With $C_0=I(-\frac{1}{2})=\Czero$, \cref{eq:lowfreq} holds for $1\leqslant\abs{\tilde{k}}\leqslant N/8$.
+\item For a signal drawn uniformly from the unit sphere in $\mathbb{C}^N$,
+\begin{align}
+\mathbb{E}(\Psucc)&=\frac{1}{8\sqrt{\pi}}+\frac{c}{N^2}-R_N-\tau_N,\label{eq:white-exact}\\
+c&=1+\frac{2}{\sqrt{\pi}}\sum_{l,v\geqslant1}v\,e^{-l^2v^2/4}\simeq3.759,\nonumber\\
+R_N&=\frac{e^{-N^2/16}}{2\sqrt{\pi}N}\,[1+o(1)],\qquad N\to\infty.\nonumber
+\end{align}
+Here $R_N\geqslant0$ accounts for extending the denominator sum to infinity, and $\tau_N\geqslant0$ is the omitted Gaussian frequency-offset weight, bounded by \cref{eq:white-tail}. The variance is $\mathrm{Var}(\Psucc)=\mathrm{Var}_k(W)/[N^2(N+1)]$. For a signal drawn uniformly from the unit sphere in $\mathbb{R}^N$, the mean is the same and $N+1$ is replaced by $N/2+1$.
+\item If every occupied frequency satisfies $\abs{\tilde{k}}\geqslant k_{\min}$, then $\Psucc\geqslant[W_{\rm c}(k_{\min})-6]/N-e^{-4\pi^2}$. If every occupied frequency satisfies $\abs{\tilde{k}}\leqslant k_{\max}\leqslant N/8$, then $\Psucc\leqslant[(C_0+4e^{-\pi^2})k_{\max}+1]/N+2e^{-9\pi^2/4}$.
+\end{enumerate}
+\end{proposition}
+
+Since $\Psucc$ is the spectral average of $W(k)/N$ [\cref{eq:accept}], every bound on $W(k)$ that holds on the occupied frequencies bounds $\Psucc$. The following proofs therefore concern $W$.
+
+We begin with the bounds of (i). All terms of $W(k)$ are nonnegative, and the term $n=k$, which has $m=0$, equals one, so $W(k)\geqslant1$. For the upper bound, the term $n=0$ is at most one. For $n\ne0$, $\abs{\tilde{n}}\leqslant N/2$ gives $G(m,n)^2\leqslant e^{-16\pi^2\tilde{m}^2/N^2}$. Since $m=k-n$ runs over distinct residues, $W(k)\leqslant1+\sum_{\tilde{m}}e^{-16\pi^2\tilde{m}^2/N^2}\leqslant2+N/(4\sqrt{\pi})$. Dividing by $N$ gives \cref{eq:bounds}.
+
+To prove (ii), we compare $W$ with its continuum approximation. By $W(-k)=W(k)$ we may take $0\leqslant k\leqslant N/2$. Let $f_{k'}(x)=\exp(-4\pi^2(k'/x-1)^2)$ for $x>0$, so that \cref{eq:wlimit} reads $W_{\rm c}(k)=\int_0^{N/2}(f_k+f_{N-k})$. The term $n=0$ of $W(k)$ is at most one. For $1\leqslant n\leqslant N/2$ we have $\abs{\tilde{n}}=n$ and $\tilde{m}=k-n$, so the term equals $f_k(n)$. For $k>0$, $f_k'(x)=8\pi^2k(k/x-1)f_k(x)/x^2$, so $f_k$ increases up to $x=k$ and decreases after it, attaining $f_k(k)=1$. For $k=0$, $f_0=e^{-4\pi^2}$ is constant. In either case, comparing each monotone piece with its integral shows that $\sum_{n=1}^{N/2}f_k(n)$ differs from $\int_0^{N/2}f_k$ by at most 2. Writing $n'=N-n$, the terms $N/2<n<N$ have $\abs{\tilde{n}}=n'$. When $k+n'>N/2$, they equal $f_{N-k}(n')$. When $k+n'\leqslant N/2$, we have $\abs{\tilde{m}}=k+n'>n'$, and both the term and $f_{N-k}(n')$ are at most $e^{-4\pi^2}$, so replacing these terms by $f_{N-k}(n')$ costs at most $\frac{N}{2}e^{-4\pi^2}$. The function $f_{N-k}$ increases on $(0,\frac{N}{2}]$, because its maximum lies at $x=N-k\geqslant N/2$, so the sum over $1\leqslant n'<N/2$ differs from $\int_0^{N/2}f_{N-k}$ by at most one. Altogether $\abs{W(k)-W_{\rm c}(k)}\leqslant4+\frac{N}{2}e^{-4\pi^2}$, and dividing by $N$ gives \cref{eq:wbound}. For $k'>0$, the substitution $u=k'/x-1$ gives $\int_0^{N/2}f_{k'}=k'\,I(2k'/N-1)$, which yields \cref{eq:wclosed} with $k'=k$ and $k'=N-k$. At $k=0$, the function $f_0$ is the constant $e^{-4\pi^2}$, which gives $W_{\rm c}(0)$.
+
+The monotonicity in (iii) follows from this closed form. Write $\bar{\kappa}=1-2k/N\in[0,1)$, which decreases as $k$ increases. By \cref{eq:wclosed},
+\begin{align}
+\frac{W_{\rm c}(k)}{N}=\frac{1-\bar{\kappa}}{2}\,I(-\bar{\kappa})+\frac{1+\bar{\kappa}}{2}\,I(\bar{\kappa}).
+\end{align}
+Differentiating gives
+\begin{align}
+\frac{\mathrm{d}}{\mathrm{d}\bar{\kappa}}\frac{W_{\rm c}}{N}=-\frac{1}{2}\int_{-\bar{\kappa}}^{\bar{\kappa}}\Upsilon(u)\,\mathrm{d}u+\frac{\bar{\kappa}\,e^{-4\pi^2\bar{\kappa}^2}}{1-\bar{\kappa}^2}.
+\end{align}
+The even part of $\Upsilon$ is $e^{-4\pi^2u^2}(1+u^2)/(1-u^2)^2=e^{-4\pi^2u^2}\,\mathrm{d}[u/(1-u^2)]/\mathrm{d}u$. One integration by parts cancels the boundary term against the second term and leaves
+\begin{align}
+\frac{\mathrm{d}}{\mathrm{d}\bar{\kappa}}\frac{W_{\rm c}}{N}=-8\pi^2\int_0^{\bar{\kappa}}\frac{u^2e^{-4\pi^2u^2}}{1-u^2}\,\mathrm{d}u<0
+\end{align}
+for $0<\bar{\kappa}<1$. Hence $W_{\rm c}(k)/N$ increases strictly with $k$, up to $W_{\rm c}(N/2)/N=I(0)=0.12006$ at $\bar{\kappa}=0$. Combined with \cref{eq:wbound}, $W(k)/N\leqslant0.12006+6/N+e^{-4\pi^2}<0.1201+6/N$ for every $k$, which bounds $\Psucc$.
+
+For the low-frequency bound (iv), take $1\leqslant k\leqslant N/8$, so that $\tilde{k}=k$. As above, the terms $1\leqslant n\leqslant N/2$ equal $f_k(n)$, and $f_k$ has maximum $f_k(k)=1$ at the integer $k$. Comparing each sum with the integral over unit intervals on either side of $k$ gives $\abs{\sum_{n=1}^{N/2}f_k(n)-\int_0^{N/2}f_k}\leqslant1$. By the substitution above, $\int_0^{N/2}f_k=k\,I(-\bar{\kappa})$ with $\bar{\kappa}=1-2k/N\geqslant\frac{3}{4}$, and $I(-\bar{\kappa})=C_0+J$ with
+\begin{align}
+0\leqslant J=\int_{1-\bar{\kappa}}^{1/2}\frac{e^{-4\pi^2(1-v)^2}}{v^2}\,\mathrm{d}v\leqslant4e^{-\pi^2}+\frac{N}{2k}e^{-9\pi^2/4},
+\end{align}
+where we bounded the integrand separately on $v\geqslant\frac{1}{4}$ and $v\leqslant\frac{1}{4}$. The remaining terms, $n=N-n'$ with $1\leqslant n'<N/2$, are nonnegative. If $k+n'\leqslant N/2$, then $\abs{\tilde{m}}=k+n'>n'$ and the term is at most $e^{-4\pi^2}$. Otherwise $n'>N/2-k$ and $\abs{\tilde{m}}/n'=(N-k-n')/n'>1-2k/N\geqslant\frac{3}{4}$, so the term is at most $e^{-9\pi^2/4}$, and there are fewer than $k$ such terms. The $n=0$ term vanishes. Collecting these bounds gives \cref{eq:lowfreq}.
+
+Combining these results gives the spectral-support bounds of (vi). If every occupied frequency satisfies $\abs{\tilde{k}}\geqslant k_{\min}$, then by \cref{eq:wbound} and the monotonicity of $W_{\rm c}$, each occupied $k$ has $W(k)/N\geqslant W_{\rm c}(\abs{\tilde{k}})/N-6/N-e^{-4\pi^2}\geqslant[W_{\rm c}(k_{\min})-6]/N-e^{-4\pi^2}$, and averaging gives the lower bound of (vi). If every occupied frequency satisfies $\abs{\tilde{k}}\leqslant k_{\max}\leqslant N/8$, then \cref{eq:lowfreq} gives $W(k)/N\leqslant[(C_0+4e^{-\pi^2})k_{\max}+1]/N+2e^{-9\pi^2/4}$ for $k\ne0$. The component $k=0$, which \cref{eq:lowfreq} excludes, obeys the same bound: for $n\ne0$ the term of $W(0)$ has $\abs{\tilde{m}}=\abs{\tilde{n}}$ and equals $e^{-4\pi^2}$, so $W(0)/N=1/N+(1-1/N)e^{-4\pi^2}<1/N+2e^{-9\pi^2/4}$. Averaging gives the upper bound of (vi).
+
+Finally, we prove the white-signal statements of (v). For a signal uniform on the unit sphere of $\mathbb{C}^N$, $\mathbb{E}(\abs{H[k]}^2)=1/N$, so $\mathbb{E}(\Psucc)=N^{-2}\sum_{n,m}G(m,n)^2$. The row $n=0$ contributes one. For $n\ne0$, with $\nu_n=\abs{\tilde{n}}$, Poisson summation gives $\sum_{m\in\mathbb{Z}}e^{-4\pi^2m^2/\nu_n^2}=(\nu_n/2\sqrt{\pi})\sum_{l\in\mathbb{Z}}e^{-l^2\nu_n^2/4}$. Using $\sum_{n\ne0}\abs{\tilde{n}}=N^2/4$ for the $l=0$ term and extending the sum over $\nu_n$ to infinity in the $l\ne0$ terms gives $1/(8\sqrt{\pi})+c/N^2$. Writing $M=N/2$, the positive excess introduced by this extension is exactly
+\begin{align}
+R_N=\frac{1}{\sqrt{\pi}N^2}\sum_{l=1}^{\infty}\qty[M e^{-l^2M^2/4}+2\sum_{v=M+1}^{\infty}v e^{-l^2v^2/4}].\label{eq:white-denominator-tail}
+\end{align}
+The first term with $l=1$ gives $R_N=e^{-N^2/16}/(2\sqrt{\pi}N)\,[1+o(1)]$, accounting for the fact that the denominator $\nu_n=N/2$ occurs only once in the finite sum. Restricting the infinite frequency-offset sums to residues $\tilde{m}\in(-N/2,N/2]$ removes an additional positive weight $\tau_N$. Each removed term has $\abs{m}\geqslant N/2\geqslant\nu_n$ and is at most $e^{-4\pi^2}$. Bounding each Gaussian tail by its endpoint term plus its integral gives $0\leqslant\tau_N\leqslant2e^{-4\pi^2}[1/N+1/(16\pi^2)]$, which is \cref{eq:white-tail}. Subtracting these two excesses yields \cref{eq:white-exact}. The spectrum $H=\F^\dagger h$ is again uniform on the sphere, so the weights $\abs{H[k]}^2$ are Dirichlet distributed with all parameters equal to one. For Dirichlet weights $Y_l$ with parameters $\beta_l$ and $\beta_0=\sum_l\beta_l$,
+\begin{align}
+\mathrm{Var}\qty(\sum_lY_lW_l)=\frac{1}{\beta_0+1}\qty[\sum_l\frac{\beta_l}{\beta_0}W_l^2-\qty(\sum_l\frac{\beta_l}{\beta_0}W_l)^2],\label{eq:dirvar}
+\end{align}
+where $W_l$ are fixed numbers. With $Y_l=\abs{H[l]}^2$, $W_l=W(l)$, $\beta_l=1$ and $\beta_0=N$ this gives the variance in \cref{eq:white}. For a signal uniform on the unit sphere of $\mathbb{R}^N$, $H[-k]=H[k]^*$. The $N$ real numbers $H[0]$, $H[N/2]$, $\sqrt{2}\,\mathrm{Re}(H[k])$ and $\sqrt{2}\,\mathrm{Im}(H[k])$ ($1\leqslant k<N/2$) are an orthonormal transform of $h$, so their squares are Dirichlet distributed with parameters $\frac{1}{2}$. Since $W(-k)=W(k)$, $\Psucc$ depends only on the group weights $\abs{H[0]}^2$, $\abs{H[N/2]}^2$ and $2\abs{H[k]}^2$, which are Dirichlet distributed with parameters $\frac{1}{2}$, $\frac{1}{2}$ and 1, so that $\beta_0=N/2$. The weights $\beta_l/\beta_0$ assign $1/N$ to every $k$, so the bracket of \cref{eq:dirvar} is again $\mathrm{Var}_k(W)$, while the prefactor becomes $1/(N/2+1)$. The mean is unchanged. For complex white signals, numerical evaluation gives $\sqrt{N\,\mathrm{Var}(\Psucc)}\simeq0.0385$ at large $N$.
+
+For the implemented window, a positive lower bound $P_{\min}$ on the exact success probability gives the lower bound $[\max\{0,\sqrt{P_{\min}}-\varepsilon_G\}]^2$ on $P_{\rm impl}$, in addition to the exact floor $1/N$.
+
+\section{Classical sampling}\label[appendix]{app:classical}
+
+\begin{theorem}\label{thm:classical}
+Given $h$ as an explicit array, exact samples $(n,j)$ from $\mathcal{P}(n,j)=\abs{S[j,n]}^2/\sum\abs{S}^2$ can be drawn after $\order{N\log(N)}$ preprocessing, in expected $\order{N\log(N)}$ time per sample.
+\end{theorem}
+
+\begin{proof}
+Compute $H$ by one fast Fourier transform and an alias table for the distribution $\abs{H[k]}^2$ in $\order{N}$ time. Repeat: draw $k$ from $\abs{H[k]}^2$ and $n$ uniformly from $\{0,\dots,N-1\}$, and accept with probability $G(k-n,n)^2$. An accepted pair is distributed as $\mathcal{Q}(k,n)\propto\abs{H[k]}^2G(k-n,n)^2$. By Parseval's identity, $\sum_j\abs{S[j,n]}^2=\sum_k\abs{H[k]}^2G(k-n,n)^2$, so the $n$-marginal of $\mathcal{Q}$ is $\mathcal{P}(n)=\sum_j\mathcal{P}(n,j)$. A trial is accepted with probability $N^{-1}\sum_k\abs{H[k]}^2W(k)=\Psucc\geqslant1/N$, so the expected number of trials, each of cost $\order{1}$, is at most $N$. Then compute row $n$ of \cref{eq:S} with one fast Fourier transform and draw $j$ from $\abs{S[j,n]}^2$.
+\end{proof}
+
+\section{Numerical validation}\label[appendix]{app:checks}
+
+For the polynomial angle choice at the baseline cutoff $T=1$, we checked the analytical results numerically, using a gate-level simulator written for this purpose and an independent Qiskit implementation~\cite{qiskit2024}. The simulator follows Qiskit's conventions (little-endian qubit order, QFT with positive exponent and final swaps, modular Draper adder). It carries the adders as single operations whose arithmetic action is used for basis-state simulation and whose expansion into Hadamard and controlled-phase gates is used for state-vector simulation and gate counting.
+
+The arithmetic was checked exhaustively. For numerator $a$ and denominator $\nu$, the divider returned $\lfloor2^pa/\nu\rfloor$ and $2^pa\bmod\nu$, with clean work registers and preserved inputs, for every input at $(\ell,p)=(2,3),(3,4),(4,3)$, and a bit-exact mirror did so for all $\ell\leqslant5$ and $p\leqslant6$. The centered absolute value was correct for every input with $\ell\leqslant6$. A sparse simulation of the window block over all $N^2$ basis inputs for $\ell\leqslant4$ reproduced \cref{eq:Gimpl} to $10^{-12}$, with no population left in the work registers. A dense state-vector simulation of the complete 22-qubit circuit at $N=4$ reproduced \cref{eq:amp} with the implemented window to $10^{-12}$, and the Qiskit implementation agreed to $7\times10^{-16}$ at 23 qubits. Since the circuit block-encodes exactly the window of \cref{eq:Gimpl}, we computed outputs at larger $N$ directly from \cref{eq:Gimpl,eq:amp}.
+
+\cref{fig:planes} compares the circuit output with the exact transform for three signals. For the two-tone burst the distance fell from $\convA$ at $(p,d)=(8,12)$ to $\convB$ at $(10,14)$ and $\convC$ at $(12,16)$. \cref{fig:error,fig:accept,fig:resources} compare each closed form with direct evaluation. The sampled interpolation errors lay below the sampled Bernstein estimates for $4\leqslant d\leqslant20$, and the window-bound expression of \cref{eq:epsG}, evaluated with numerical estimates of $\eta_d(1)$, held over $\ell\in\{4,6,8\}$ and fifteen $(p,d)$ pairs, with worst ratio 0.99. At $N=64$, $256$ and $1024$ the largest deviation of $W(k)/N$ from $W_{\rm c}(\abs{\tilde{k}})/N$ was $1.0/N$, at $k=0$, against the bound $6/N+e^{-4\pi^2}$ of \cref{eq:wbound}. Over 300 random signals at $N=256$, the mean and standard deviation of $\Psucc$ were $\whiteMCmean$ and $\whiteMCsd$, against the predicted $\whiteThmean$ and $\whiteThsd$. For $8\leqslant N\leqslant2^{14}$ and $1\leqslant\abs{\tilde{k}}\leqslant N/8$, the deviation from the linear approximation stayed between $-0.009$ and $0.71$, inside the bounds of \cref{eq:lowfreq}. Both the gate and qubit counts in \cref{tab:gates} matched the constructed circuit across 45 configurations. The classical sampler reproduced $\mathcal{P}(n,j)$ to $10^{-14}$.
+
+\end{document}

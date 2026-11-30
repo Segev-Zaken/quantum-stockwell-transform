@@ -1,0 +1,7 @@
+{
+  "ell": 132,
+  "output_error": 1e-3,
+  "success_lower_bound": 1e-3,
+  "cutoff": 1,
+  "gate_plot": {"p": 8, "d": 10, "ell_example": 10}
+}

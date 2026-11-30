@@ -1,0 +1,5 @@
+numpy>=2.0
+scipy>=1.11
+matplotlib>=3.8
+pytest>=8
+qiskit>=2.0,<3   # optional: only for qiskit_port/ and tests/test_qiskit.py

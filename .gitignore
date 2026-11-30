@@ -1,0 +1,24 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Reproduction outputs (regenerate with code/figure-reproduction/reproduce_all.py)
+code/figure-reproduction/generated/
+
+# LaTeX build products
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*Notes.bib
+paper/figures/*.png
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
