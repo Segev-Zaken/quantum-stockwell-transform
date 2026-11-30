@@ -30,7 +30,7 @@ APP version 1.1.0. Stage: full validation of the staged candidate, before the fi
 
 ## Findings recorded for the authors
 
-1. App. G states that the Qiskit implementation agreed with the reference model "to $7\times10^{-16}$". With the staged code and Qiskit 2.6.2 the maximum amplitude deviation is $8.6\times10^{-16}$ (the test threshold is $10^{-12}$). The value depends on floating-point details of the Qiskit version; a version-independent wording such as "below $10^{-15}$" would match every run.
+1. App. G stated that the Qiskit implementation agreed with the reference model "to $7\times10^{-16}$". With the staged code and Qiskit 2.6.2 the maximum amplitude deviation is $8.6\times10^{-16}$ (the test threshold is $10^{-12}$); the value depends on floating-point details of the Qiskit version. The sentence now reads "agreed to within $10^{-15}$", which matches every run.
 2. `paper/figures/fig2_window_error.pdf` was replaced by the figure the staged code generates. The previous copy labeled the dashed line in panel (a) "Bernstein bound"; the regenerated figure says "Bernstein estimate", as the caption does. The data are unchanged.
 3. The worked-example input file `code/configs/resource_example.json` was missing from the authors' bundle. It was reconstructed from `paper/numbers.tex` ($\ell=132$, $\epsilon=10^{-3}$, $P_{\min}=10^{-3}$, $T=1$; Fig. 5 at $p=8$, $d=10$, $\ell=10$), and the regenerated `numbers.tex` is byte-identical to the paper's, which confirms the reconstruction.
 4. The introduction now gives the repository URL instead of "the accompanying repository".
@@ -38,5 +38,5 @@ APP version 1.1.0. Stage: full validation of the staged candidate, before the fi
 ## Open items before the public release
 
 1. Paper-agent smoke test (`supplementary/paper-agent-test.md`).
-2. Author confirmation of the license terms, the author list and affiliations in `AGENTS.md` (in particular Natan Tamari's affiliation and spelling), and of findings 1-4.
+2. Author confirmation of the license terms, the author list and affiliations in `AGENTS.md` (in particular Natan Tamari's affiliation and spelling), and of findings 2-4.
 3. Add the compiled `paper/main.pdf` (REVTeX build) and the arXiv identifier (`arxiv_id` in `AGENTS.md`, README link), then create the tag `v1.0.0`, the GitHub release, and `APP_PUBLICATION.json` with the hash of this report.
